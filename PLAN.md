@@ -211,10 +211,11 @@ auto-promotion of any candidate containing imperative/role/tool-call patterns.
 
 ### 4.4 Negative-memory ledger (fixes Hermes §9.4)
 
-Every rejected/failed proposal is written to `negative_memory` with an embedding
-+ summary. A new proposal with lexical/semantic similarity ≥ threshold is asked,
-"is this a rephrase of the same idea?" — closing the "resubmit in different
-words" attack and UX bug.
+Every rejected proposal is written to `negative_memory` (the text plus a short
+reason). A new proposal whose token-Jaccard similarity meets the threshold is
+treated as a rephrase of that idea — closing the "resubmit in different words"
+attack. Semantic recall of active memory is a separate layer (L4); it does not
+index negative memory.
 
 ### 4.5 Revocation / blast radius
 
@@ -231,7 +232,7 @@ to quarantine, with a revocation ledger entry. Cleanup takes seconds, not hours.
 | **L1 — Core profile** | `AGENT.md` + `USER.md` | Frozen snapshot in the system prompt |
 | **L2 — Structured memory** | Verified facts (SQLite rows, provenance) | `memory.search` |
 | **L3 — Session archive** | All sessions, FTS5 | `session.search` |
-| **L4 — Semantic (opt.)** | `sqlite-vec` embeddings | similarity + dedup + negative memory |
+| **L4 — Semantic** | packed float32 vectors in `memory_vector` (hashing embedder by default; optional OpenAI; `embedder = "none"` disables it) | trust-weighted recall (`cosine × trust`). Negative-memory rephrase detection is lexical Jaccard, not an embedding |
 
 L1 uses a **frozen snapshot** (prefix-cache efficiency); in-turn changes are
 written to disk and appear in the next session.
@@ -447,8 +448,8 @@ Production checklist in `docs/production.md`.
 | **F6 — Extension** | Subagent + contract, MCP client, self-mod harness, ACP | ✅ Done |
 | **F7 — Release** | Docker/installer, mkdocs, benchmark report, automated PyPI + Docker Hub | ✅ Done (v5.5.0) |
 | Eval & observability | Tracing, cost, TaskBench | ✅ Done |
-| Vector/embedding memory layer | opt-in sqlite-vec | ⏳ Planned |
-| Cross-session user modelling | Honcho-style | ⏳ Planned |
+| Vector/embedding memory layer | hashing embedder by default, optional OpenAI; trust-weighted recall in `memory/semantic.py` | ✅ Done |
+| Cross-session user modelling | Honcho-style `UserModel`, scoped by `provenance.actor`, growth only through the pipeline | ✅ Done |
 | Larger PoisonBench + third-party audit | | ⏳ Planned |
 
 ---

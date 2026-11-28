@@ -33,4 +33,4 @@ reduces hallucination, supplies fresh/private knowledge.
 - **Hybrid search:** combine vector + keyword (BM25); good for exact terms.
 - **Cite sources:** state which chunk an answer came from (trust + auditability).
 - **Evaluate:** measure "retrieval hit rate" and "answer correctness" over a QA set.
-- In Milyonus the embedding layer is optional (`sqlite-vec`); it is also used for dedup / negative-memory similarity.
+- In Milyonus, active memory is embedded with a hashing embedder by default (optional OpenAI) and stored as packed float32 in `memory_vector`. Recall is trust-weighted (`cosine × trust`). Negative-memory rephrase detection is lexical Jaccard, not a vector index.
