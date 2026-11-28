@@ -451,6 +451,11 @@ Two options:
 way, add a test that asserts tenant A's memory can never appear in tenant B's
 snapshot or recall — in `evals/safety/`, run in CI.
 
+**Decision (ADR-011, 2026-11-28): option A.** One home directory per tenant.
+Option B waits for Postgres. Actor-scoped reads are not that boundary. The
+isolation test is Day 2 of `ROADMAP-30D.md`; this paragraph does not mean the
+test exists yet.
+
 ### 8.3 Approval integrity
 
 An approval decision must be bound to `(tenant, session, turn, call_id)` and be
@@ -557,8 +562,13 @@ Memory is personal data (KVKK/GDPR). Two requirements collide:
 Resolution: the ledger stores **hashes and actions, not content**. Erasure
 tombstones the memory rows (content nulled, `state='erased'`) while the chain
 stays verifiable. `GET /v1/export` returns sessions + memory + provenance as
-JSON. `DELETE /v1/account` cascades and is documented as irreversible. Write
-this down in an ADR (`docs/adr/00XX-web-erasure-vs-ledger.md`) before beta.
+JSON. `DELETE /v1/account` cascades and is documented as irreversible.
+
+Recorded in ADR-012 (`docs/adr/0012-web-erasure-vs-ledger.md`): tombstone the
+row (`state=erased`, content cleared), append an `erase` ledger entry, leave
+every older ledger row untouched so `verify_ledger` stays true. Export shape
+for `milyonus memory export` is in that ADR. Neither the command nor the
+tombstone is implemented yet (roadmap Days 3 and 4).
 
 ---
 
@@ -568,7 +578,7 @@ Each phase ends with a demo and a test gate. `make check` stays green throughout
 
 | Phase | Deliverable | Exit criteria |
 |---|---|---|
-| **W0 · Decisions** | API contract frozen, token palette resolved, tenancy option A/B chosen, threat model written | contract merged as `docs/web-api.md`; ADRs for tenancy + erasure |
+| **W0 · Decisions** | API contract frozen, token palette resolved, tenancy option A/B chosen, threat model written | contract merged as `docs/web-api.md`. Tenancy and erasure ADRs are accepted: ADR-011 (option A), ADR-012 |
 | **W1 · Backend skeleton** | `milyonus/web/` + `milyonus web` CLI, auth, sessions CRUD, history rehydrated from `SessionStore` | can create a session and get a non-streamed answer via curl; tests for auth + tenancy |
 | **W2 · Streaming turn** | `turns` + `turn_events`, SSE endpoint, cancel, resume from `Last-Event-ID`, per-session lock | kill the connection mid-turn, reconnect, lose nothing; contract test on every event type |
 | **W3 · Approvals** | durable approvals, TTL→deny, single-use, audit entries | `evals/safety` extended: no web path can execute a `confirm`/`block` tool without a valid decision |
@@ -601,7 +611,7 @@ self-serve MCP server installation · fine-tuning.
 | 3 | Cross-tenant memory leak (§8.2) | **blocking** for any multi-tenant launch |
 | 4 | Shell/browser tools on shared infrastructure | default off; sandbox backend is a prerequisite, not a nice-to-have |
 | 5 | SQLite ceiling under concurrent turns | fine for beta; Postgres migration path must stay open |
-| 6 | Ledger vs erasure (§10) | needs an ADR before storing a single real user's data |
+| 6 | Ledger vs erasure (§10) | ADR-012 accepted (content tombstone, chain stays verifiable). Not implemented yet |
 | 7 | Cost per session with long contexts | compaction + prompt caching are cost features, not polish |
 | 8 | Does the memory UI overwhelm normal users? | default to a "quiet" mode; the trust rail is collapsible; the depth is there when asked for |
 | 9 | Web pairing vs existing chat pairing | web accounts are a new identity namespace — decide whether a web account can claim an existing Telegram `user_ref` |
@@ -613,8 +623,8 @@ self-serve MCP server installation · fine-tuning.
 
 W0 is three documents and zero code:
 
-1. `docs/web-api.md` — the frozen contract from §6.
-2. `docs/adr/00XX-web-tenancy.md` — option A vs B from §8.2.
-3. `docs/adr/00XX-web-erasure-vs-ledger.md` — §10.
+1. `docs/web-api.md` — the frozen contract from §6. Still open (roadmap Day 22).
+2. `docs/adr/0011-web-tenancy.md` — option A. Accepted.
+3. `docs/adr/0012-web-erasure-vs-ledger.md` — §10. Accepted.
 
 Then W1 opens with one file: `src/milyonus/web/app.py`.

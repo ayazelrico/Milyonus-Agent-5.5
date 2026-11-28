@@ -15,3 +15,5 @@ once accepted; a reversal is a new ADR that supersedes the old one.
 | 008 | rich + prompt_toolkit terminal UI |
 | 009 | Strict config schema |
 | 010 | pytest + recorded LLM responses |
+| 011 | Per-tenant home directory isolation ([0011](0011-web-tenancy.md)) |
+| 012 | Erasure tombstones vs the ledger ([0012](0012-web-erasure-vs-ledger.md)) |
