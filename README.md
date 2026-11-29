@@ -497,6 +497,14 @@ milyonus user observe "prefers dark mode"   # propose (verified, not written)
 └──────────────────────────────────────────────────────────────┘
 ```
 
+One CLI install is one data root (`MILYONUS_HOME`, or `~/.milyonus` when that
+is unset). Sessions, verified memory, the vector index, and cron share
+`state.db` there. A process that hosts more than one tenant keeps each tenant
+in `<data>/t/<tenant_id>/` — the same layout, including its own `state.db` —
+and opens the stores with that path. It leaves `MILYONUS_HOME` alone, because
+that variable is process-global. Actor filters still separate users who share
+one home. The per-tenant directory is the boundary between tenants.
+
 ---
 
 ## Benchmarks

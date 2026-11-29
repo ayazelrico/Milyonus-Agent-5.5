@@ -5,11 +5,23 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
 
 ## [Unreleased]
 
+### Security
+- Tenant directory isolation (ADR-011). Each tenant gets a home at
+  `<data>/t/<tenant_id>/` (`state.db` for sessions, memory, the ledger,
+  vectors, and cron, plus `memory/`, `skills/`, and `logs/`). A multi-tenant
+  process opens those stores with that explicit path. It does not set
+  `MILYONUS_HOME` per request. Empty, absolute, and `..` tenant ids are
+  rejected before the path is joined. The CLI is still one home
+  (`MILYONUS_HOME` or `~/.milyonus`). A test checks that memory, sessions,
+  vectors, cron, and the L1 snapshot written for tenant A are absent from
+  tenant B, including when both use the same actor string.
+
 ### Docs
 - 30-day roadmap (`ROADMAP-30D.md`): verified memory as a protocol other hosts
-  can speak, and as something a person can see. Day 1 is recorded.
+  can speak, and as something a person can see. Days 1 and 2 are recorded.
 - ADR-011: per-tenant home directory for memory, sessions, and the derived L1
-  snapshot (PLAN-WEB §8.2 option A). Decision only; isolation is Day 2.
+  snapshot (PLAN-WEB §8.2 option A). The home directory and the leak test
+  are implemented.
 - ADR-012: erasure tombstones (`state=erased`, content cleared) so
   `verify_ledger` stays true, plus the `milyonus memory export` JSON shape.
   Decision only; the command and the tombstone are Days 3 and 4.

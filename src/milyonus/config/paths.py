@@ -2,6 +2,10 @@
 
 All runtime state lives under a single data root so a deployment is one directory
 to back up, move, or wipe. The root can be overridden with MILYONUS_HOME.
+
+A multi-tenant process does not point that variable at each tenant. It passes
+an explicit directory from `tenant_home()` (`<data>/t/<tenant_id>/`, ADR-011)
+into the stores. The CLI keeps one implicit tenant: this data root.
 """
 
 from __future__ import annotations
@@ -68,3 +72,76 @@ def mark_introduced() -> None:
     m = introduced_marker()
     m.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     m.touch()
+
+
+class TenantPathError(ValueError):
+    """A tenant id is not one path segment under `<data>/t/` (ADR-011)."""
+
+
+def validate_tenant_id(tenant_id: str) -> str:
+    """Return `tenant_id` when it is a single path segment.
+
+    Empty ids, absolute paths, `.`, `..`, and any id that contains a separator
+    are rejected before the id is joined onto a directory.
+    """
+    if not isinstance(tenant_id, str):
+        raise TenantPathError("tenant id must be a string")
+    if tenant_id.strip() == "":
+        raise TenantPathError("tenant id is empty")
+    if tenant_id != tenant_id.strip():
+        raise TenantPathError("tenant id must not have surrounding whitespace")
+    if any(ch in tenant_id for ch in ("/", "\\", "\x00")):
+        raise TenantPathError("tenant id must be a single path segment")
+    if tenant_id in {".", ".."}:
+        raise TenantPathError("tenant id must not be '.' or '..'")
+    path = Path(tenant_id)
+    if path.is_absolute() or len(path.parts) != 1 or path.parts[0] != tenant_id:
+        raise TenantPathError("tenant id must be a single path segment")
+    return tenant_id
+
+
+def _host_data_directory(root: Path | None) -> Path:
+    if root is None:
+        return data_root()
+    return Path(root).expanduser().resolve()
+
+
+def tenant_home(tenant_id: str, *, root: Path | None = None) -> Path:
+    """Return `<root>/t/<tenant_id>` without creating it.
+
+    `root` is the host data directory. When it is omitted, `data_root()`
+    (`MILYONUS_HOME` or `~/.milyonus`) is read once. This function does not
+    assign `MILYONUS_HOME`. A symlink that resolves outside `<root>/t/` is
+    rejected so one tenant id cannot alias another home.
+    """
+    tid = validate_tenant_id(tenant_id)
+    container = (_host_data_directory(root) / "t").resolve()
+    home = (container / tid).resolve()
+    if home.parent != container or home.name != tid:
+        raise TenantPathError("tenant home escapes the tenant directory")
+    return home
+
+
+def tenant_state_db(tenant_id: str, *, root: Path | None = None) -> Path:
+    """Path of this tenant's `state.db` (sessions, memory, vectors, cron)."""
+    return tenant_home(tenant_id, root=root) / "state.db"
+
+
+def ensure_tenant_layout(tenant_id: str, *, root: Path | None = None) -> Path:
+    """Create `<root>/t/<tenant_id>/{memory,skills,logs}` at mode `0o700`.
+
+    Does not create `.env`, `config.toml`, or `operator.pub`. Those stay on the
+    single-tenant data root. A multi-tenant host keeps platform secrets outside
+    every tenant home. Bundled skills are not copied here.
+    """
+    home = tenant_home(tenant_id, root=root)
+    container = home.parent
+    container.mkdir(mode=0o700, parents=True, exist_ok=True)
+    container.chmod(0o700)
+    home.mkdir(mode=0o700, exist_ok=True)
+    home.chmod(0o700)
+    for name in ("memory", "skills", "logs"):
+        sub = home / name
+        sub.mkdir(mode=0o700, exist_ok=True)
+        sub.chmod(0o700)
+    return home

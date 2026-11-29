@@ -32,7 +32,7 @@ only, and ticks its box in the same pull request.
 ## Week 1 — foundation + MCP server v0
 
 - [x] Day 1 — ADRs: tenancy A, erase-vs-ledger; 30-day intent note.
-- [ ] Day 2 — Tenant directory isolation + 'no cross-tenant leak' test.
+- [x] Day 2 — Tenant directory isolation + 'no cross-tenant leak' test.
 - [ ] Day 3 — `milyonus memory export` (sessions + memory + provenance JSON).
 - [ ] Day 4 — Erase tombstones; ledger hashes stay verifiable.
 - [ ] Day 5 — MCP server skeleton (stdio; tools search / why / pending).
