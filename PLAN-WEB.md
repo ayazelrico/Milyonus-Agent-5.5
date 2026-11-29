@@ -453,8 +453,8 @@ snapshot or recall — in `evals/safety/`, run in CI.
 
 **Decision (ADR-011, 2026-11-28): option A.** One home directory per tenant.
 Option B waits for Postgres. Actor-scoped reads are not that boundary. The
-isolation test is Day 2 of `ROADMAP-30D.md`; this paragraph does not mean the
-test exists yet.
+isolation test is `tests/test_tenant_isolation.py` (Day 2 of `ROADMAP-30D.md`).
+It runs in CI with the rest of `tests/`.
 
 ### 8.3 Approval integrity
 

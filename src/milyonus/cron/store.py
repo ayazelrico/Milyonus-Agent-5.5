@@ -66,6 +66,9 @@ class CronStore:
         self._conn.executescript(_SCHEMA)
         self._conn.commit()
 
+    def close(self) -> None:
+        self._conn.close()
+
     def add(
         self,
         name: str,
