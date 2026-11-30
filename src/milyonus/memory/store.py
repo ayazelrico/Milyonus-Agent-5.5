@@ -186,6 +186,13 @@ class MemoryStore:
             "SELECT * FROM memory_ledger ORDER BY seq DESC LIMIT ?", (limit,)
         ).fetchall()
 
+    def ledger_chain(self) -> list[sqlite3.Row]:
+        """Every ledger row, oldest first, with no cap.
+
+        `ledger_entries` is newest-first and limited for the audit log view.
+        Export must not use that helper (ADR-012)."""
+        return self._conn.execute("SELECT * FROM memory_ledger ORDER BY seq ASC").fetchall()
+
     # --- candidate insertion (always pending; never active) -------------
 
     def insert_candidate(
@@ -438,6 +445,12 @@ class MemoryStore:
             "SELECT * FROM negative_memory ORDER BY created_at DESC"
         ).fetchall()
 
+    def all_negatives(self) -> list[sqlite3.Row]:
+        """Every negative-memory row, oldest first, with no cap."""
+        return self._conn.execute(
+            "SELECT * FROM negative_memory ORDER BY created_at ASC, id ASC"
+        ).fetchall()
+
     # --- queries --------------------------------------------------------
 
     def _row_to_item(self, row: sqlite3.Row) -> MemoryItem:
@@ -481,6 +494,14 @@ class MemoryStore:
 
     def active(self, *, limit: int = 200) -> list[MemoryItem]:
         return self.by_state("active", limit=limit)
+
+    def all_items(self) -> list[MemoryItem]:
+        """Every memory row, any state, oldest first, with no cap.
+
+        Display helpers (`active`, `by_state`) are limited. Export needs the
+        whole table, including states those helpers never return (ADR-012)."""
+        rows = self._conn.execute("SELECT * FROM memory ORDER BY created_at ASC, id ASC").fetchall()
+        return [self._row_to_item(r) for r in rows]
 
     def active_by_actor(self, actor: str, *, limit: int = 200) -> list[MemoryItem]:
         """Active memory attributed to one user (provenance.actor). This is the

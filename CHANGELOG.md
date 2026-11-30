@@ -5,6 +5,13 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
 
 ## [Unreleased]
 
+### Added
+- `milyonus memory export` writes one JSON document (`milyonus.memory.export.v1`)
+  for the current home, to stdout or `--out PATH`. It includes every session
+  and its messages, every memory row with provenance (any state), negative
+  memory, and the full audit ledger in `seq` order. The document does not
+  include `.env` values, API keys, or operator private material.
+
 ### Security
 - Tenant directory isolation (ADR-011). Each tenant gets a home at
   `<data>/t/<tenant_id>/` (`state.db` for sessions, memory, the ledger,
@@ -18,13 +25,13 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
 
 ### Docs
 - 30-day roadmap (`ROADMAP-30D.md`): verified memory as a protocol other hosts
-  can speak, and as something a person can see. Days 1 and 2 are recorded.
+  can speak, and as something a person can see. Days 1–3 are recorded.
 - ADR-011: per-tenant home directory for memory, sessions, and the derived L1
   snapshot (PLAN-WEB §8.2 option A). The home directory and the leak test
   are implemented.
 - ADR-012: erasure tombstones (`state=erased`, content cleared) so
   `verify_ledger` stays true, plus the `milyonus memory export` JSON shape.
-  Decision only; the command and the tombstone are Days 3 and 4.
+  The export command is implemented. The tombstone is Day 4.
 - PLAN.md: the vector layer and the cross-session user model are marked done.
   L4 and the negative-memory paragraph now describe the shipped hashing /
   OpenAI embedder and the lexical rephrase check. `sqlite-vec` is not what
