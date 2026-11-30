@@ -116,6 +116,15 @@ class SessionStore:
         ).fetchall()
         return [SessionRow(**dict(r)) for r in rows]
 
+    def all_sessions(self) -> list[SessionRow]:
+        """Every session, oldest first, with no cap.
+
+        `list_sessions` is a recent-page view. Export must not use that limit."""
+        rows = self._conn.execute(
+            "SELECT * FROM sessions ORDER BY created_at ASC, id ASC"
+        ).fetchall()
+        return [SessionRow(**dict(r)) for r in rows]
+
     def set_title(self, sid: str, title: str) -> None:
         with self._tx() as c:
             c.execute(

@@ -7,7 +7,10 @@ command away.
 
 from __future__ import annotations
 
+import sys
 import time
+from pathlib import Path
+from typing import Annotated
 
 import typer
 from rich.console import Console
@@ -36,6 +39,34 @@ def _age(ts: float) -> str:
     if secs < 86400:
         return f"{int(secs // 3600)}sa"
     return f"{int(secs // 86400)}g"
+
+
+@memory_app.command("export")
+def memory_export(
+    out: Annotated[
+        Path | None,
+        typer.Option(
+            "--out",
+            help="Write the JSON document to this path instead of stdout.",
+        ),
+    ] = None,
+) -> None:
+    """Export this home's sessions, memory, provenance, and ledger as JSON.
+
+    One document (`milyonus.memory.export.v1`) for the current home: every
+    session and its messages, every memory row (any state) with provenance,
+    negative memory, and the full audit ledger in seq order. It does not
+    include `.env` values, API keys, or operator private material.
+    """
+    from milyonus.memory.export import export_home, export_json
+
+    text = export_json(export_home())
+    if out is None:
+        sys.stdout.write(text)
+        return
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8")
+    console.print(f"[{PALETTE['ok']}]{GLYPH} wrote[/] {out}")
 
 
 @memory_app.command("list")

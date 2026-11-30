@@ -265,6 +265,8 @@ Ask it anything:
 milyonus memory why <id>       # full provenance chain + evidence hash
 milyonus memory revoke --source https://bad.example   # cascade in seconds
 milyonus memory diff --since 7d
+milyonus memory export          # this home as JSON: sessions, memory, provenance, ledger
+milyonus memory export --out copy.json
 milyonus audit verify          # ledger integrity intact?
 ```
 
@@ -534,7 +536,7 @@ Details and methodology: [docs/benchmarks.md](docs/benchmarks.md) ·
 milyonus                     interactive session
 milyonus setup               first-run wizard
 milyonus doctor              environment diagnostics
-milyonus memory   list | pending | why | diff | revoke | search | reaffirm | review | stats | reindex | consolidate
+milyonus memory   list | pending | why | diff | revoke | search | reaffirm | review | stats | reindex | consolidate | export
 milyonus mcp      list | tools | example   # external MCP servers
 milyonus user     show | ask | observe      # cross-session user model
 milyonus skills   list | view | why

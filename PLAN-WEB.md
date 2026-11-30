@@ -567,8 +567,10 @@ JSON. `DELETE /v1/account` cascades and is documented as irreversible.
 Recorded in ADR-012 (`docs/adr/0012-web-erasure-vs-ledger.md`): tombstone the
 row (`state=erased`, content cleared), append an `erase` ledger entry, leave
 every older ledger row untouched so `verify_ledger` stays true. Export shape
-for `milyonus memory export` is in that ADR. Neither the command nor the
-tombstone is implemented yet (roadmap Days 3 and 4).
+for `milyonus memory export` is in that ADR. The command writes that document
+for the current home (stdout or `--out`). The tombstone is not implemented yet
+(roadmap Day 4). `GET /v1/export` is not implemented; when it exists it calls
+the same serializer.
 
 ---
 
