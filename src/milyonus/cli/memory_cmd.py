@@ -172,6 +172,42 @@ def memory_revoke(
         console.print(f"  - {rid}")
 
 
+@memory_app.command("erase")
+def memory_erase(item_id: str) -> None:
+    """Tombstone one memory item. The body is cleared; the ledger still verifies.
+
+    Sets state to erased, blanks content, and clears verdict, signature, and
+    personal provenance free text (source URI, actor, session). The id and
+    evidence hash stay. Matching negative-memory rows are blanked and the
+    vector for this id is removed. Appends an erase ledger entry and does not
+    rewrite older rows. Irreversible: there is no restore.
+    """
+    from milyonus.memory.store import EraseError
+
+    store = MemoryStore()
+    existing = store.get(item_id)
+    if existing is None:
+        console.print(f"[{PALETTE['risk']}]no such memory: {item_id}[/]")
+        raise typer.Exit(code=1)
+    if existing.state == "erased":
+        console.print(f"[dim]{GLYPH} {item_id} is already a tombstone.[/]")
+        return
+    try:
+        item = store.erase(item_id)
+    except EraseError as exc:
+        console.print(f"[{PALETTE['risk']}]{exc}[/]")
+        raise typer.Exit(code=1) from exc
+    if not store.verify_ledger():
+        console.print(
+            f"[{PALETTE['risk']}]{GLYPH} erased {item.id} but the ledger does not verify.[/]"
+        )
+        raise typer.Exit(code=1)
+    console.print(
+        f"[{PALETTE['ok']}]{GLYPH} erased[/] {item.id} "
+        "[dim](tombstone kept, audit ledger intact)[/]"
+    )
+
+
 @memory_app.command("search")
 def memory_search(query: str) -> None:
     """Search active memory — trust-weighted semantic recall when the embedding

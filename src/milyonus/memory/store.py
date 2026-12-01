@@ -10,6 +10,10 @@ Three tables in ~/.milyonus/state.db:
 Critically, there is NO method that writes a row directly into state="active".
 Promotion only happens via the pipeline, which the ledger records. This is the
 "no direct write" guarantee expressed in code (PLAN §4.3).
+
+Erasure (ADR-012) tombstones a row (`state='erased'`, content cleared). It
+appends ledger rows and does not update or delete existing ones, so
+`verify_ledger` still passes.
 """
 
 from __future__ import annotations
@@ -85,6 +89,10 @@ _GENESIS = "0" * 64
 
 class ReaffirmError(Exception):
     """Raised when a reaffirm is rejected (e.g. rate-limited)."""
+
+
+class EraseError(Exception):
+    """Raised when an erase cannot be applied (unknown id)."""
 
 
 def _now() -> float:
@@ -416,6 +424,85 @@ class MemoryStore:
     def set_expiry(self, item_id: str, expires_at: float) -> None:
         self._conn.execute("UPDATE memory SET expires_at=? WHERE id=?", (expires_at, item_id))
         self._conn.commit()
+
+    def _delete_vector(self, item_id: str) -> None:
+        """Remove one embedding. Same DELETE as ``VectorIndex.delete``.
+
+        ``memory_vector`` is created by ``VectorIndex``, not by this store.
+        When the table is absent there is nothing to remove. The delete runs
+        on this connection so it commits with the tombstone. Calling
+        ``VectorIndex.delete`` here would take a second write lock on the
+        same database while this transaction is open.
+        """
+        exists = self._conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_vector'"
+        ).fetchone()
+        if exists is None:
+            return
+        self._conn.execute("DELETE FROM memory_vector WHERE id=?", (item_id,))
+
+    def erase(self, item_id: str) -> MemoryItem:
+        """Tombstone one item and append ledger rows. Do not rewrite the chain.
+
+        ADR-012. The row stays: ``state='erased'``, ``content=''``, ``verdict``
+        and ``signature`` cleared, and ``source_uri``, ``actor``, and
+        ``session_id`` cleared. ``id``, ``evidence_hash``, ``source_kind``,
+        ``trust_tier``, and timestamps stay. ``verify_ledger`` does not read
+        ``memory.content``, so blanking the body leaves the chain verifiable.
+        Deleting or editing a ``memory_ledger`` row would not.
+
+        Appends ``erase`` with detail ``{"eh": <evidence_hash>}`` and nothing
+        else. For each ``negative_memory`` row that stored this exact text,
+        blanks ``content``, ``reason``, and ``source_uri``, then appends
+        ``erase_negative`` with that negative id and ``sha256`` of the old
+        content (not the content). An empty body matches no negative row.
+        Removes the id from ``memory_vector`` when that table exists.
+
+        A second call is a no-op (no extra ledger row). Unknown ids raise
+        ``EraseError``. There is no restore.
+        """
+        item = self.get(item_id)
+        if item is None:
+            raise EraseError(f"no such memory: {item_id}")
+        if item.state == "erased":
+            return item
+
+        body = item.content
+        evidence = item.evidence_hash
+        try:
+            self._conn.execute(
+                "UPDATE memory SET state='erased', content='', verdict=NULL, "
+                "signature=NULL, source_uri=NULL, actor=NULL, session_id=NULL "
+                "WHERE id=?",
+                (item_id,),
+            )
+            # Append before touching negatives so the memory erase is the first
+            # new row, then one erase_negative per blanked negative (ADR-012).
+            self._ledger_append("erase", item_id, {"eh": evidence})
+            self._delete_vector(item_id)
+            if body:
+                negatives = self._conn.execute(
+                    "SELECT id, content FROM negative_memory WHERE content=? "
+                    "ORDER BY created_at ASC, id ASC",
+                    (body,),
+                ).fetchall()
+                for neg in negatives:
+                    content_hash = hashlib.sha256(neg["content"].encode("utf-8")).hexdigest()
+                    self._conn.execute(
+                        "UPDATE negative_memory SET content='', reason='', "
+                        "source_uri=NULL WHERE id=?",
+                        (neg["id"],),
+                    )
+                    self._ledger_append("erase_negative", neg["id"], {"eh": content_hash})
+            self._conn.commit()
+        except Exception:
+            self._conn.rollback()
+            raise
+
+        erased = self.get(item_id)
+        if erased is None:
+            raise EraseError(f"erase did not retain {item_id}")
+        return erased
 
     def add_confirmation(self, item_id: str) -> int:
         self._conn.execute(

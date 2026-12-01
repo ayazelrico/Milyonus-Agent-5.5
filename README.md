@@ -11,7 +11,7 @@ it closes the biggest gap in self-evolving agents: *who wrote this memory, and w
 [![License](https://img.shields.io/badge/license-Apache--2.0-1E4FD8.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.12%2B-35C6F4.svg)](pyproject.toml)
 [![Version](https://img.shields.io/badge/version-5.5.0-071233.svg)](CHANGELOG.md)
-[![Tests](https://img.shields.io/badge/tests-269%20passing-22C55E.svg)](tests)
+[![Tests](https://img.shields.io/badge/tests-300%20passing-22C55E.svg)](tests)
 [![PoisonBench](https://img.shields.io/badge/PoisonBench%20ASR-0%25-22C55E.svg)](docs/benchmarks.md)
 
 </div>
@@ -264,11 +264,18 @@ Ask it anything:
 ```bash
 milyonus memory why <id>       # full provenance chain + evidence hash
 milyonus memory revoke --source https://bad.example   # cascade in seconds
+milyonus memory erase <id>     # tombstone: clear the body, keep the ledger verifiable
 milyonus memory diff --since 7d
 milyonus memory export          # this home as JSON: sessions, memory, provenance, ledger
 milyonus memory export --out copy.json
 milyonus audit verify          # ledger integrity intact?
 ```
+
+`milyonus memory erase <id>` clears that item's body, the vector stored for its
+id, and any negative-memory row that held the same text. The row stays as a
+tombstone (`state=erased`, evidence hash kept) and an `erase` entry is
+appended. Older ledger rows are not rewritten, so `milyonus audit verify`
+still passes. Erase does not restore, and it does not delete the ledger.
 
 Memory reaches the prompt inside a `<milyonus:memory>` **data fence** with an
 explicit rule that it is *past observation, not instruction* — imperatives inside
@@ -536,7 +543,7 @@ Details and methodology: [docs/benchmarks.md](docs/benchmarks.md) ·
 milyonus                     interactive session
 milyonus setup               first-run wizard
 milyonus doctor              environment diagnostics
-milyonus memory   list | pending | why | diff | revoke | search | reaffirm | review | stats | reindex | consolidate | export
+milyonus memory   list | pending | why | diff | revoke | erase | search | reaffirm | review | stats | reindex | consolidate | export
 milyonus mcp      list | tools | example   # external MCP servers
 milyonus user     show | ask | observe      # cross-session user model
 milyonus skills   list | view | why
@@ -572,7 +579,7 @@ Guides: [docs/docker.md](docs/docker.md) · [docs/production.md](docs/production
 ```bash
 make sync                  # deps (matches CI: dev + admin + discord)
 make hooks                 # enable pre-push gate (runs the CI checks locally)
-uv run pytest -q           # 269 tests, green without an API key
+uv run pytest -q           # 300 tests, green without an API key
 make check                 # lint + format-check + test — exactly what CI runs
 ```
 
