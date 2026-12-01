@@ -18,9 +18,17 @@ SourceKind = Literal[
     "unknown",  # anything else (T4)
 ]
 
-# Lifecycle state of a memory row.
+# Lifecycle state of a memory row. `erased` is a tombstone: the body is gone,
+# the id and evidence hash remain, and the ledger is not rewritten (ADR-012).
 MemoryState = Literal[
-    "pending", "active", "rejected", "revoked", "expired", "superseded", "t0_staged"
+    "pending",
+    "active",
+    "rejected",
+    "revoked",
+    "expired",
+    "superseded",
+    "t0_staged",
+    "erased",
 ]
 
 

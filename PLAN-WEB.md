@@ -568,9 +568,9 @@ Recorded in ADR-012 (`docs/adr/0012-web-erasure-vs-ledger.md`): tombstone the
 row (`state=erased`, content cleared), append an `erase` ledger entry, leave
 every older ledger row untouched so `verify_ledger` stays true. Export shape
 for `milyonus memory export` is in that ADR. The command writes that document
-for the current home (stdout or `--out`). The tombstone is not implemented yet
-(roadmap Day 4). `GET /v1/export` is not implemented; when it exists it calls
-the same serializer.
+for the current home (stdout or `--out`). `milyonus memory erase <id>` writes
+that tombstone for one item. `GET /v1/export` is not implemented; when it
+exists it calls the same serializer. `DELETE /v1/account` is not implemented.
 
 ---
 
