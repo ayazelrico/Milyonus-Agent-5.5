@@ -6,6 +6,15 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
 ## [Unreleased]
 
 ### Added
+- Read-only MCP server over stdio (`python -m milyonus.mcp`). Newline-delimited
+  JSON-RPC on stdin/stdout. It opens the current home (`MILYONUS_HOME` or
+  `~/.milyonus`) and exposes three tools: `search` (active memory only —
+  trust-weighted semantic recall when the configured embedder returns hits,
+  otherwise a case-insensitive substring match; it does not reindex), `why`
+  (provenance, the ledger rows for that id, and whether the hash chain
+  verifies), and `pending` (quarantine, `state=pending`). No write,
+  propose, promote, revoke, or erase tool. `milyonus mcp list|tools|example`
+  still only inspects external servers.
 - `milyonus memory erase <id>` tombstones one memory item (ADR-012). The row
   stays (`state=erased`, content cleared, verdict and signature cleared,
   source URI / actor / session cleared) and keeps its id and evidence hash.
@@ -34,7 +43,7 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
 
 ### Docs
 - 30-day roadmap (`ROADMAP-30D.md`): verified memory as a protocol other hosts
-  can speak, and as something a person can see. Days 1–4 are recorded.
+  can speak, and as something a person can see. Days 1–5 are recorded.
 - ADR-011: per-tenant home directory for memory, sessions, and the derived L1
   snapshot (PLAN-WEB §8.2 option A). The home directory and the leak test
   are implemented.

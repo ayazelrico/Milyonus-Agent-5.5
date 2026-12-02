@@ -35,7 +35,7 @@ only, and ticks its box in the same pull request.
 - [x] Day 2 — Tenant directory isolation + 'no cross-tenant leak' test.
 - [x] Day 3 — `milyonus memory export` (sessions + memory + provenance JSON).
 - [x] Day 4 — Erase tombstones; ledger hashes stay verifiable.
-- [ ] Day 5 — MCP server skeleton (stdio; tools search / why / pending).
+- [x] Day 5 — MCP server skeleton (stdio; tools search / why / pending).
 - [ ] Day 6 — `propose` tool (pipeline only, never direct write) + revoke preview.
 - [ ] Day 7 — `milyonus mcp serve` + Cursor/Claude example configs + tests.
 
