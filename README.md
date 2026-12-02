@@ -454,6 +454,26 @@ milyonus mcp tools [name]  # connect and list what each exposes
 milyonus mcp example       # a ready-to-paste config block
 ```
 
+## ✦ Memory MCP server
+
+This install also speaks MCP as a server, over stdio, for its own verified
+memory. Messages are newline-delimited JSON-RPC. The server reads the current
+home (`MILYONUS_HOME`, or `~/.milyonus`).
+
+```bash
+python -m milyonus.mcp
+```
+
+| Tool | Behavior |
+|---|---|
+| `search` | Recall **active** memory. Trust-weighted semantic recall (`cosine × current trust`) when the configured embedder returns hits; otherwise a case-insensitive substring match. Does not reindex. Pending, rejected, revoked, expired, staged, and erased rows are omitted. |
+| `why` | Provenance and ledger rows for one memory id (any state, including an erased tombstone), plus whether the hash chain verifies. |
+| `pending` | Items in quarantine (`state=pending`): tier, source, and confirmation count. Staged operator rows (`t0_staged`) are not listed. |
+
+The three tools are read-only. This server does not propose, promote, revoke,
+or erase. `milyonus mcp list`, `milyonus mcp tools`, and `milyonus mcp example`
+inspect external MCP servers.
+
 ---
 
 ## ✦ Cross-session user model
@@ -545,6 +565,7 @@ milyonus setup               first-run wizard
 milyonus doctor              environment diagnostics
 milyonus memory   list | pending | why | diff | revoke | erase | search | reaffirm | review | stats | reindex | consolidate | export
 milyonus mcp      list | tools | example   # external MCP servers
+python -m milyonus.mcp                # read-only memory MCP server (search, why, pending)
 milyonus user     show | ask | observe      # cross-session user model
 milyonus skills   list | view | why
 milyonus audit    verify | log
