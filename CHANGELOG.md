@@ -6,15 +6,25 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
 ## [Unreleased]
 
 ### Added
-- Read-only MCP server over stdio (`python -m milyonus.mcp`). Newline-delimited
-  JSON-RPC on stdin/stdout. It opens the current home (`MILYONUS_HOME` or
-  `~/.milyonus`) and exposes three tools: `search` (active memory only —
-  trust-weighted semantic recall when the configured embedder returns hits,
-  otherwise a case-insensitive substring match; it does not reindex), `why`
-  (provenance, the ledger rows for that id, and whether the hash chain
-  verifies), and `pending` (quarantine, `state=pending`). No write,
-  propose, promote, revoke, or erase tool. `milyonus mcp list|tools|example`
+- MCP server over stdio (`python -m milyonus.mcp`). Newline-delimited JSON-RPC
+  on stdin/stdout. It opens the current home (`MILYONUS_HOME` or
+  `~/.milyonus`) and exposes `search` (active memory only — trust-weighted
+  semantic recall when the configured embedder returns hits, otherwise a
+  case-insensitive substring match; it does not reindex), `why` (provenance,
+  the ledger rows for that id, and whether the hash chain verifies), and
+  `pending` (quarantine, `state=pending`). `milyonus mcp list|tools|example`
   still only inspects external servers.
+- MCP `propose` and `revoke_preview` on that server. `propose` submits one
+  candidate through the verified-memory pipeline (`MemoryPipeline.propose`,
+  then `process_one`). It does not take a state or a tier. `user-direct` (T1)
+  and `agent-observed` (T2; the default when `source_kind` is omitted) become
+  active only when verification approves. A `third-party` (T3) candidate
+  stays pending until it reaches `t3_confirmations_required` (default 2).
+  `subagent` and `unknown` (T4) are not auto-promoted. Verification can still
+  reject any of these. `operator` is refused.
+  `revoke_preview` lists the active and pending rows `revoke_by_source` would
+  cascade, including `derived_from` descendants, and does not change rows or
+  the ledger. There is still no revoke or erase tool.
 - `milyonus memory erase <id>` tombstones one memory item (ADR-012). The row
   stays (`state=erased`, content cleared, verdict and signature cleared,
   source URI / actor / session cleared) and keeps its id and evidence hash.
@@ -31,6 +41,11 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
   include `.env` values, API keys, or operator private material.
 
 ### Security
+- MCP `propose` has no direct-write path into active memory. A verifier
+  denial, an injection string, a third-party candidate short of the
+  confirmation count, and T4 sources stay out of `state=active`. Arguments
+  that name `state` or `tier` do not write. `revoke_preview` is a dry run:
+  it does not call `revoke_by_source`.
 - Tenant directory isolation (ADR-011). Each tenant gets a home at
   `<data>/t/<tenant_id>/` (`state.db` for sessions, memory, the ledger,
   vectors, and cron, plus `memory/`, `skills/`, and `logs/`). A multi-tenant
@@ -43,7 +58,7 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
 
 ### Docs
 - 30-day roadmap (`ROADMAP-30D.md`): verified memory as a protocol other hosts
-  can speak, and as something a person can see. Days 1–5 are recorded.
+  can speak, and as something a person can see. Days 1–6 are recorded.
 - ADR-011: per-tenant home directory for memory, sessions, and the derived L1
   snapshot (PLAN-WEB §8.2 option A). The home directory and the leak test
   are implemented.

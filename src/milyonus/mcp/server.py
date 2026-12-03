@@ -1,20 +1,23 @@
-"""Read-only MCP server for verified memory (stdio, newline-delimited JSON-RPC).
+"""MCP server for verified memory (stdio, newline-delimited JSON-RPC).
 
 Speaks the subset the in-repo client already uses: `initialize`,
 `notifications/initialized`, `ping`, `tools/list`, and `tools/call`. One JSON-RPC
 message per line. Nothing but protocol messages is written to stdout.
 
-Tools, and only these tools:
+Tools:
 
-  search   — recall over active memory. Trust-weighted semantic recall when the
-             configured embedder already has vectors; otherwise a case-insensitive
-             substring match. Does not reindex and does not return quarantine.
-  why      — provenance plus the ledger rows for one memory id, and whether the
-             hash chain still verifies.
-  pending  — items in quarantine (`state=pending`).
+  search          — recall over active memory. Trust-weighted semantic recall
+                    when the configured embedder already has vectors; otherwise
+                    a case-insensitive substring match. Does not reindex and
+                    does not return quarantine.
+  why             — provenance plus the ledger rows for one memory id, and
+                    whether the hash chain still verifies.
+  pending         — items in quarantine (`state=pending`).
+  propose         — one candidate through the verification pipeline. Never
+                    inserts an active row itself.
+  revoke_preview  — dry-run of cascade revoke. Does not change memory.
 
-There is no write tool. Proposing a candidate stays on the memory pipeline; this
-server never inserts, promotes, revokes, or erases.
+There is no revoke tool and no erase tool.
 """
 
 from __future__ import annotations
@@ -23,10 +26,11 @@ import asyncio
 import json
 import sys
 import time
-from typing import Any
+from typing import Any, cast
 
 from milyonus.config.schema import MemoryConfig
-from milyonus.memory.model import MemoryItem
+from milyonus.memory.model import MemoryItem, SourceKind
+from milyonus.memory.pipeline import MemoryPipeline
 from milyonus.memory.semantic import SemanticMemory
 from milyonus.memory.store import MemoryStore
 from milyonus.memory.trust import current_trust
@@ -41,10 +45,23 @@ _SUBSTRING_LIMIT = 20
 _SEARCH_LIMIT_MAX = 50
 _PENDING_LIMIT_MAX = 200
 
+# Caller-chosen tiers are not a propose input. The pipeline maps source kind
+# to a tier. `operator` is T0 and is not a pipeline path.
+_PROPOSE_KEYS = frozenset({"content", "source_kind", "source_uri", "actor"})
+_PROPOSE_SOURCES = frozenset(
+    {"user-direct", "agent-observed", "third-party", "subagent", "unknown"}
+)
+_PREVIEW_KEYS = frozenset({"source"})
+
 _SERVER_INSTRUCTIONS = (
     "Verified-memory server. search recalls active memory only. "
     "why returns one item's provenance and ledger rows. "
-    "pending lists quarantined items. These tools do not write memory."
+    "pending lists quarantined items. "
+    "propose submits a candidate through the verification pipeline and "
+    "never writes active memory directly. "
+    "revoke_preview lists the active and pending rows a source revoke would "
+    "cascade to and does not change memory. "
+    "This server does not revoke or erase."
 )
 
 
@@ -139,6 +156,79 @@ def _tool_specs() -> list[dict[str, Any]]:
             },
             "annotations": read_only,
         },
+        {
+            "name": "propose",
+            "description": (
+                "Submit one memory candidate through the verification pipeline "
+                "(quarantine, then verify). Does not accept state or tier. "
+                "user-direct (T1) and agent-observed (T2; the default when "
+                "source_kind is omitted) become active only when verification "
+                "approves. third-party (T3) stays pending until the configured "
+                "confirmation count is met. subagent and unknown (T4) are not "
+                "auto-promoted. Failed verification rejects the candidate. "
+                "operator is refused. This tool never inserts an active row itself."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "content": {
+                        "type": "string",
+                        "description": "The candidate fact. Empty text is rejected.",
+                    },
+                    "source_kind": {
+                        "type": "string",
+                        "enum": [
+                            "user-direct",
+                            "agent-observed",
+                            "third-party",
+                            "subagent",
+                            "unknown",
+                        ],
+                        "description": (
+                            "Where the candidate came from. Defaults to "
+                            "agent-observed. operator is not accepted."
+                        ),
+                    },
+                    "source_uri": {
+                        "type": "string",
+                        "description": "Provenance URI. Used later by revoke preview.",
+                    },
+                    "actor": {
+                        "type": "string",
+                        "description": "Who asserted the candidate. Does not change tier.",
+                    },
+                },
+                "required": ["content"],
+                "additionalProperties": False,
+            },
+            "annotations": {
+                "readOnlyHint": False,
+                "destructiveHint": False,
+                "idempotentHint": False,
+                "openWorldHint": False,
+            },
+        },
+        {
+            "name": "revoke_preview",
+            "description": (
+                "Dry-run of cascade revoke for one source URI. Lists active and "
+                "pending rows with that source_uri, plus active and pending rows "
+                "derived from them. Does not change memory, the ledger, or "
+                "vectors. This server cannot revoke."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "source": {
+                        "type": "string",
+                        "description": "Source URI, matched exactly to provenance.",
+                    }
+                },
+                "required": ["source"],
+                "additionalProperties": False,
+            },
+            "annotations": read_only,
+        },
     ]
 
 
@@ -151,10 +241,16 @@ class MemoryMCPServer:
         *,
         config: MemoryConfig | None = None,
         semantic: SemanticMemory | None = None,
+        pipeline: MemoryPipeline | None = None,
     ) -> None:
         self.config = config or MemoryConfig()
         self.store = store or MemoryStore()
         self.semantic = semantic or SemanticMemory(self.store, config=self.config)
+        # Promotion goes through this pipeline only. The tool does not call
+        # mark_active, and it does not pass a caller-chosen tier.
+        self.pipeline = pipeline or MemoryPipeline(
+            self.store, config=self.config, semantic=self.semantic
+        )
         self._writer: asyncio.StreamWriter | None = None
 
     async def serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -172,7 +268,7 @@ class MemoryMCPServer:
             except ValueError:
                 await self._write(_error(None, -32700, "parse error"))
                 continue
-            response = self._dispatch(msg)
+            response = await self._dispatch(msg)
             if response is not None:
                 await self._write(response)
 
@@ -181,7 +277,7 @@ class MemoryMCPServer:
         self._writer.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
         await self._writer.drain()
 
-    def _dispatch(self, msg: Any) -> dict | None:
+    async def _dispatch(self, msg: Any) -> dict | None:
         if isinstance(msg, list) or not isinstance(msg, dict):
             return _error(None, -32600, "invalid request")
         method = msg.get("method")
@@ -199,7 +295,7 @@ class MemoryMCPServer:
             elif method == "tools/list":
                 result = {"tools": _tool_specs()}
             elif method == "tools/call":
-                result = self._tools_call(msg.get("params"))
+                result = await self._tools_call(msg.get("params"))
             elif method.startswith("notifications/"):
                 return None
             else:
@@ -214,7 +310,7 @@ class MemoryMCPServer:
             return None
         return {"jsonrpc": "2.0", "id": mid, "result": result}
 
-    def _tools_call(self, params: Any) -> dict[str, Any]:
+    async def _tools_call(self, params: Any) -> dict[str, Any]:
         if not isinstance(params, dict):
             raise _RpcError(-32602, "invalid params")
         name = params.get("name")
@@ -232,6 +328,10 @@ class MemoryMCPServer:
                 payload = self._why(arguments)
             elif name == "pending":
                 payload = self._pending(arguments)
+            elif name == "propose":
+                payload = await self._propose(arguments)
+            elif name == "revoke_preview":
+                payload = self._revoke_preview(arguments)
             else:
                 return _tool_failure("unknown_tool", f"unknown tool: {name}")
         except _ToolError as exc:
@@ -312,6 +412,84 @@ class MemoryMCPServer:
             for item in self.store.by_state("pending", limit=limit)
         ]
         return {"items": items}
+
+    async def _propose(self, arguments: dict) -> dict[str, Any]:
+        """Quarantine, then verify. Never writes an active row itself.
+
+        ``tier`` and ``state`` are not parameters. The pipeline chooses the
+        tier from ``source_kind``. ``process_one`` is the only promotion path,
+        and it promotes only when the verifier and the tier rule agree.
+        """
+        unknown = _unknown_keys(arguments, _PROPOSE_KEYS)
+        if unknown:
+            raise _ToolError("invalid_params", "unknown arguments: " + ", ".join(unknown))
+        content = arguments.get("content")
+        if not isinstance(content, str) or not content.strip():
+            raise _ToolError("invalid_params", "content is required")
+        content = content.strip()
+        if "source_kind" in arguments:
+            source_kind = arguments.get("source_kind")
+        else:
+            source_kind = "agent-observed"
+        if source_kind == "operator":
+            raise _ToolError(
+                "invalid_params",
+                "operator is not a pipeline source; T0 is not proposed",
+            )
+        if not isinstance(source_kind, str) or source_kind not in _PROPOSE_SOURCES:
+            raise _ToolError(
+                "invalid_params",
+                "source_kind must be user-direct, agent-observed, third-party, "
+                "subagent, or unknown",
+            )
+        source_uri = _optional_str(arguments.get("source_uri"), "source_uri")
+        actor = _optional_str(arguments.get("actor"), "actor")
+        # Do not pass tier=. A caller-chosen tier would skip the source map.
+        mid = self.pipeline.propose(
+            content,
+            source_kind=cast(SourceKind, source_kind),
+            source_uri=source_uri,
+            actor=actor,
+        )
+        state = await self.pipeline.process_one(mid)
+        item = self.store.get(mid)
+        if item is None:
+            return {"id": mid, "state": state}
+        return {
+            "id": item.id,
+            "state": state,
+            "trust_tier": item.trust_tier,
+            "source_kind": item.provenance.source_kind,
+            "source_uri": item.provenance.source_uri,
+            "actor": item.provenance.actor,
+            "verdict": item.verdict,
+            "confirmations": item.confirmations,
+        }
+
+    def _revoke_preview(self, arguments: dict) -> dict[str, Any]:
+        """Report the cascade. ``preview_revoke`` only selects."""
+        unknown = _unknown_keys(arguments, _PREVIEW_KEYS)
+        if unknown:
+            raise _ToolError("invalid_params", "unknown arguments: " + ", ".join(unknown))
+        source = arguments.get("source")
+        if not isinstance(source, str) or not source.strip():
+            raise _ToolError("invalid_params", "source is required")
+        source = source.strip()
+        items = self.store.preview_revoke(source)
+        return {"source": source, "dry_run": True, "count": len(items), "items": items}
+
+
+def _unknown_keys(arguments: dict, allowed: frozenset[str]) -> list[str]:
+    return sorted(key for key in arguments if key not in allowed)
+
+
+def _optional_str(value: Any, name: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise _ToolError("invalid_params", f"{name} must be a string")
+    stripped = value.strip()
+    return stripped or None
 
 
 class _RpcError(Exception):

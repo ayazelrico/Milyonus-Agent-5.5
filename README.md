@@ -469,10 +469,13 @@ python -m milyonus.mcp
 | `search` | Recall **active** memory. Trust-weighted semantic recall (`cosine × current trust`) when the configured embedder returns hits; otherwise a case-insensitive substring match. Does not reindex. Pending, rejected, revoked, expired, staged, and erased rows are omitted. |
 | `why` | Provenance and ledger rows for one memory id (any state, including an erased tombstone), plus whether the hash chain verifies. |
 | `pending` | Items in quarantine (`state=pending`): tier, source, and confirmation count. Staged operator rows (`t0_staged`) are not listed. |
+| `propose` | One candidate through the verification pipeline (quarantine, then verify). There is no `state` or tier argument. `user-direct` (T1) and `agent-observed` (T2; the default when `source_kind` is omitted) become active only when verification approves. `third-party` (T3) stays pending until it reaches `t3_confirmations_required` (default 2). `subagent` and `unknown` (T4) are not auto-promoted. Verification can still reject any of these. `operator` is refused. The tool does not insert an active row itself. |
+| `revoke_preview` | Dry-run of cascade revoke for a source URI. Lists active and pending rows with that `source_uri`, plus active and pending rows derived from them. Does not change memory or the ledger. |
 
-The three tools are read-only. This server does not propose, promote, revoke,
-or erase. `milyonus mcp list`, `milyonus mcp tools`, and `milyonus mcp example`
-inspect external MCP servers.
+`search`, `why`, `pending`, and `revoke_preview` do not write. `propose` writes
+only through the pipeline above. This server does not revoke or erase.
+`milyonus mcp list`, `milyonus mcp tools`, and `milyonus mcp example` inspect
+external MCP servers.
 
 ---
 
@@ -565,7 +568,7 @@ milyonus setup               first-run wizard
 milyonus doctor              environment diagnostics
 milyonus memory   list | pending | why | diff | revoke | erase | search | reaffirm | review | stats | reindex | consolidate | export
 milyonus mcp      list | tools | example   # external MCP servers
-python -m milyonus.mcp                # read-only memory MCP server (search, why, pending)
+python -m milyonus.mcp                # memory MCP server (search, why, pending, propose, revoke_preview)
 milyonus user     show | ask | observe      # cross-session user model
 milyonus skills   list | view | why
 milyonus audit    verify | log
