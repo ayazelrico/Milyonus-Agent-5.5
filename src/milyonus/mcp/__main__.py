@@ -1,4 +1,4 @@
-"""`python -m milyonus.mcp` — read-only memory server on stdio."""
+"""`python -m milyonus.mcp` — verified-memory MCP server on stdio."""
 
 from __future__ import annotations
 

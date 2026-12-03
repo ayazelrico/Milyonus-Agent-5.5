@@ -389,23 +389,88 @@ class MemoryStore:
         """Revoke all items from a source and everything derived from them
         (cascade, PLAN §4.5). Returns the ids revoked."""
         revoked: list[str] = []
-        # Direct hits.
-        rows = self._conn.execute(
-            "SELECT id FROM memory WHERE source_uri=? AND state IN ('active','pending')",
-            (source_uri,),
-        ).fetchall()
-        frontier = [r["id"] for r in rows]
-        while frontier:
-            cur = frontier.pop()
+        for cur, _depth in self._revoke_frontier(source_uri):
+            row = self._conn.execute("SELECT state FROM memory WHERE id=?", (cur,)).fetchone()
+            # Frontier selection is read-only. Skip anything that left
+            # active/pending before this write (an erased tombstone stays).
+            if row is None or row["state"] not in ("active", "pending"):
+                continue
             self._set_state(cur, "revoked", "revoke", {"source": source_uri})
             revoked.append(cur)
-            children = self._conn.execute(
-                "SELECT id FROM memory WHERE derived_from=? AND state IN ('active','pending')",
-                (cur,),
-            ).fetchall()
-            frontier.extend(c["id"] for c in children)
         self._conn.commit()
         return revoked
+
+    def preview_revoke(self, source_uri: str) -> list[dict]:
+        """Rows ``revoke_by_source`` would revoke. Does not write.
+
+        Same ids as a cascade revoke: active and pending rows with this
+        ``source_uri``, then active and pending rows reached through
+        ``derived_from``. Rejected, revoked, expired, superseded, staged, and
+        erased rows are neither included nor traversed. Memory, the ledger,
+        vectors, and negative memory are left untouched.
+        """
+        preview: list[dict] = []
+        for cur, depth in self._revoke_frontier(source_uri):
+            row = self._conn.execute(
+                "SELECT id, content, state, trust_tier, source_kind, source_uri, "
+                "derived_from FROM memory WHERE id=?",
+                (cur,),
+            ).fetchone()
+            if row is None or row["state"] not in ("active", "pending"):
+                continue
+            preview.append(
+                {
+                    "id": row["id"],
+                    "content": row["content"],
+                    "state": row["state"],
+                    "trust_tier": row["trust_tier"],
+                    "source_kind": row["source_kind"],
+                    "source_uri": row["source_uri"],
+                    "derived_from": row["derived_from"],
+                    "via": "source" if depth == 0 else "derived",
+                    "depth": depth,
+                }
+            )
+        return preview
+
+    def _revoke_frontier(self, source_uri: str) -> list[tuple[str, int]]:
+        """Active/pending ids a source revoke would hit, with cascade depth.
+
+        Read-only. Depth 0 is a direct ``source_uri`` match; deeper rows hang
+        off ``derived_from``. A seen-set stops cycles. Rejected, revoked,
+        expired, superseded, staged, and erased rows are not selected and do
+        not pass the cascade through.
+        """
+        direct = self._conn.execute(
+            "SELECT id FROM memory WHERE source_uri=? AND state IN ('active','pending') "
+            "ORDER BY created_at ASC, id ASC",
+            (source_uri,),
+        ).fetchall()
+        seen: set[str] = set()
+        ordered: list[tuple[str, int]] = []
+        frontier: list[tuple[str, int]] = []
+        for row in direct:
+            if row["id"] in seen:
+                continue
+            seen.add(row["id"])
+            frontier.append((row["id"], 0))
+        head = 0
+        while head < len(frontier):
+            cur, depth = frontier[head]
+            head += 1
+            ordered.append((cur, depth))
+            children = self._conn.execute(
+                "SELECT id FROM memory WHERE derived_from=? AND state IN ('active','pending') "
+                "ORDER BY created_at ASC, id ASC",
+                (cur,),
+            ).fetchall()
+            for child in children:
+                cid = child["id"]
+                if cid in seen:
+                    continue
+                seen.add(cid)
+                frontier.append((cid, depth + 1))
+        return ordered
 
     def expire_due(self, now: float | None = None) -> list[str]:
         now = now or _now()
