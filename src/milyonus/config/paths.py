@@ -11,6 +11,7 @@ into the stores. The CLI keeps one implicit tenant: this data root.
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path
 
 
@@ -46,16 +47,54 @@ def env_file() -> Path:
     return data_root() / ".env"
 
 
+def _chmod_dir(path: Path, mode: int = 0o700) -> None:
+    """Tighten a real directory. Symlinks are left alone so a link cannot retarget chmod."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        return
+    path.chmod(mode)
+
+
+def restrict_db_file(path: Path) -> None:
+    """Make a sqlite database and its WAL/SHM siblings readable only by the owner.
+
+    `mkdir(mode=0o700)` does not change a directory that already exists, and
+    sqlite creates the database with the process umask (often 0o644). Personal
+    memory then sits world-readable whenever the parent directory is not 0o700.
+    """
+    for candidate in (path, Path(str(path) + "-wal"), Path(str(path) + "-shm")):
+        try:
+            info = candidate.lstat()
+        except OSError:
+            continue
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            continue
+        candidate.chmod(0o600)
+
+
+def create_private_db(path: Path) -> None:
+    """Create `path` as mode 0o600 when it is missing, then tighten WAL siblings."""
+    if not path.exists():
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+        os.close(fd)
+    restrict_db_file(path)
+
+
 def ensure_layout() -> Path:
     """Create the data root and standard subdirectories if missing.
 
-    Directories are created with mode 0o700 since they hold credentials and
-    verified memory. Returns the data root.
+    Directories are mode 0o700, including ones that already existed with a
+    wider mode. They hold credentials and verified memory. Returns the data root.
     """
     root = data_root()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _chmod_dir(root)
     for sub in (memory_dir(), skills_dir(), logs_dir()):
         sub.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _chmod_dir(sub)
     return root
 
 
@@ -115,8 +154,16 @@ def tenant_home(tenant_id: str, *, root: Path | None = None) -> Path:
     rejected so one tenant id cannot alias another home.
     """
     tid = validate_tenant_id(tenant_id)
-    container = (_host_data_directory(root) / "t").resolve()
-    home = (container / tid).resolve()
+    base = _host_data_directory(root)
+    container_path = base / "t"
+    # Resolve would follow a symlink and park every tenant outside the host root.
+    if container_path.is_symlink():
+        raise TenantPathError("tenant directory must not be a symlink")
+    container = container_path.resolve()
+    home_path = container / tid
+    if home_path.is_symlink():
+        raise TenantPathError("tenant home must not be a symlink")
+    home = home_path.resolve()
     if home.parent != container or home.name != tid:
         raise TenantPathError("tenant home escapes the tenant directory")
     return home
@@ -137,11 +184,19 @@ def ensure_tenant_layout(tenant_id: str, *, root: Path | None = None) -> Path:
     home = tenant_home(tenant_id, root=root)
     container = home.parent
     container.mkdir(mode=0o700, parents=True, exist_ok=True)
-    container.chmod(0o700)
+    if container.is_symlink() or home.is_symlink():
+        raise TenantPathError("tenant directory must not be a symlink")
+    _chmod_dir(container)
     home.mkdir(mode=0o700, exist_ok=True)
-    home.chmod(0o700)
+    if home.is_symlink():
+        raise TenantPathError("tenant home must not be a symlink")
+    _chmod_dir(home)
     for name in ("memory", "skills", "logs"):
         sub = home / name
+        if sub.is_symlink():
+            raise TenantPathError(f"tenant {name} directory must not be a symlink")
         sub.mkdir(mode=0o700, exist_ok=True)
-        sub.chmod(0o700)
+        if sub.is_symlink():
+            raise TenantPathError(f"tenant {name} directory must not be a symlink")
+        _chmod_dir(sub)
     return home

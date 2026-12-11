@@ -96,8 +96,8 @@ class SecurityConfig(_Strict):
     # SSRF protection is always on and cannot be disabled; present for audit only.
     ssrf_protection: Literal[True] = True
     website_blocklist: list[str] = Field(default_factory=list)
-    # Extra env var names a skill may pass through to subprocesses. Names matching
-    # KEY/TOKEN/SECRET/PASSWORD/CREDENTIAL/AUTH are always blocked regardless.
+    # Reserved. Nothing reads this field. A skill or shell child does not receive
+    # extra variables because it is set here. MCP servers have their own list.
     env_passthrough: list[str] = Field(default_factory=list)
 
 
@@ -120,9 +120,9 @@ class MCPServerConfig(_Strict):
     # argv to launch the stdio server, e.g. ["npx","-y","@modelcontextprotocol/server-github"].
     command: list[str] = Field(min_length=1)
     enabled: bool = True
-    # Env var names this specific server is allowed to receive. Secret-looking
-    # names (KEY/TOKEN/SECRET/PASSWORD/CREDENTIAL/AUTH) are stripped regardless,
-    # so grant a server its key only by naming it here deliberately.
+    # Env var names this server may receive. Secret-looking names
+    # (KEY/TOKEN/SECRET/PASSWORD/CREDENTIAL/AUTH) are included only when listed
+    # here; every other secret-looking name is stripped.
     env_passthrough: list[str] = Field(default_factory=list)
     # Default risk applied to every tool this server exposes. "danger" forces an
     # approval prompt on each call; use it for servers that write or reach out.

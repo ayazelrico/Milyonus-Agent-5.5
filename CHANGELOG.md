@@ -5,6 +5,31 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
 
 ## [Unreleased]
 
+### Fixed
+- The default hashing embedder used Python's salted `hash()`, so vectors written
+  in one process did not match queries in the next. It now uses SHA-256. The
+  signature is `hashing-sha256-<dim>`; older `hashing-<dim>` rows are left in
+  place and ignored. Run `milyonus memory reindex` once to rebuild them.
+- Recall, trust decay, consolidation, the L1 snapshot, search, review, and
+  stats no longer stop at the 200-row display page. `memory list` and
+  `memory pending` still page at 200. A vector whose width does not match the
+  query is skipped.
+- Unconfirmed third-party memory expires. The TTL is set once and is not
+  pushed forward every time consolidation re-checks the row. `expire_due`
+  covers pending rows as well as active ones, and it runs before another
+  confirmation pass. Promotion clears that deadline, so a confirmed T3 row is
+  not expired by the unconfirmed TTL.
+- `milyonus memory diff --since` rejects a window that is not `Nh` or `Nd`
+  instead of raising. Session full-text search quotes tokens, so a query of
+  `"`, `AND`, or `*` returns no hits instead of an FTS syntax error.
+- `milyonus audit verify` returns false when a ledger detail is not a JSON
+  object. Export and MCP `why` still return; a bad detail becomes `{}`.
+- MCP tool failures redact secret-shaped text before it is sent to the client.
+- `state.db` (and its WAL/SHM siblings), `milyonus memory export --out`, and
+  `pairing.json` are mode `0600`. `ensure_layout` tightens the data directory
+  to `0700` when it already exists with a wider mode. A symlink at
+  `<data>/t` is rejected, so tenant homes cannot be redirected as a group.
+
 ### Added
 - MCP server over stdio (`python -m milyonus.mcp`). Newline-delimited JSON-RPC
   on stdin/stdout. It opens the current home (`MILYONUS_HOME` or
@@ -57,6 +82,12 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
   tenant B, including when both use the same actor string.
 
 ### Docs
+- README, PLAN.md, and `docs/production.md` no longer say shell commands run
+  inside a selectable sandbox, or that every tool call is a hash-chained ledger
+  row. `security.sandbox_backend` is stored and not applied to `run_shell`.
+  `security.env_passthrough` is unused; an MCP server receives a secret-looking
+  variable only when that server's own `env_passthrough` names it. Bundled
+  skills are 41. There is no `milyonus skills check` command.
 - 30-day roadmap (`ROADMAP-30D.md`): verified memory as a protocol other hosts
   can speak, and as something a person can see. Days 1–6 are recorded.
 - ADR-011: per-tenant home directory for memory, sessions, and the derived L1

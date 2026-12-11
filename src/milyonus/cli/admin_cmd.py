@@ -101,7 +101,7 @@ def t0_list() -> None:
 
     store = MemoryStore()
     staged = store.staged_t0()
-    active = [m for m in store.active() if m.trust_tier == "T0"]
+    active = [m for m in store.active(limit=None) if m.trust_tier == "T0"]
     console.print(f"[bold]{GLYPH} Operator key:[/] {fingerprint()}")
     console.print(f"[bold]Staged (passive):[/] {len(staged)}")
     for m in staged:

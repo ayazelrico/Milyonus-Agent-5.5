@@ -25,7 +25,7 @@ import time
 import uuid
 from pathlib import Path
 
-from milyonus.config.paths import state_db
+from milyonus.config.paths import create_private_db, restrict_db_file, state_db
 from milyonus.memory.model import (
     MemoryItem,
     MemoryState,
@@ -87,6 +87,24 @@ CREATE TABLE IF NOT EXISTS negative_memory (
 _GENESIS = "0" * 64
 
 
+def ledger_detail(raw: str | None) -> dict:
+    """Parse a ledger `detail` column.
+
+    Writers store a JSON object. A missing or non-object value becomes `{}`
+    so export and `why` still return. `verify_ledger` treats that as tampering
+    and returns false instead of raising.
+    """
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    if isinstance(parsed, dict):
+        return parsed
+    return {}
+
+
 class ReaffirmError(Exception):
     """Raised when a reaffirm is rejected (e.g. rate-limited)."""
 
@@ -120,14 +138,17 @@ class MemoryStore:
     def __init__(self, path: Path | None = None) -> None:
         self.path = path or state_db()
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        create_private_db(self.path)
         self._conn = sqlite3.connect(str(self.path))
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(_SCHEMA)
         self._migrate()
         self._conn.commit()
+        restrict_db_file(self.path)
 
     def close(self) -> None:
+        restrict_db_file(self.path)
         self._conn.close()
 
     def _migrate(self) -> None:
@@ -170,14 +191,27 @@ class MemoryStore:
         )
 
     def verify_ledger(self) -> bool:
-        """Recompute the whole chain; True if intact (PLAN §6 layer 7)."""
+        """Recompute the whole chain; True if intact (PLAN §6 layer 7).
+
+        A detail that is not a JSON object cannot be the value this store wrote,
+        so the chain is reported tampered instead of raising.
+        """
         prev = _GENESIS
         for row in self._conn.execute("SELECT * FROM memory_ledger ORDER BY seq ASC"):
+            if row["detail"]:
+                try:
+                    detail = json.loads(row["detail"])
+                except json.JSONDecodeError:
+                    return False
+                if not isinstance(detail, dict):
+                    return False
+            else:
+                detail = {}
             body = json.dumps(
                 {
                     "action": row["action"],
                     "item_id": row["item_id"],
-                    "detail": json.loads(row["detail"]) if row["detail"] else {},
+                    "detail": detail,
                     "ts": row["created_at"],
                 },
                 sort_keys=True,
@@ -262,7 +296,7 @@ class MemoryStore:
         self._conn.execute(
             "UPDATE memory SET state='active', verified_at=?, verdict=?, "
             "confirmations=?, trust_score=1.0, trust_ceiling=1.0, last_reaffirmed_at=?, "
-            "review_at=? WHERE id=?",
+            "review_at=?, expires_at=NULL WHERE id=?",
             (now, verdict, confirmations, now, review_at, item_id),
         )
         self._ledger_append(
@@ -376,7 +410,7 @@ class MemoryStore:
         self._conn.commit()
 
     def staged_t0(self) -> list[MemoryItem]:
-        return self.by_state("t0_staged")
+        return self.by_state("t0_staged", limit=None)
 
     def update_trust_score(self, item_id: str, score: float) -> None:
         self._conn.execute("UPDATE memory SET trust_score=? WHERE id=?", (score, item_id))
@@ -473,10 +507,18 @@ class MemoryStore:
         return ordered
 
     def expire_due(self, now: float | None = None) -> list[str]:
+        """Expire active and pending rows whose `expires_at` is due.
+
+        Unconfirmed third-party claims are pending when the TTL is set
+        (`MemoryPipeline`). Active rows expire only when something set a
+        deadline on them after promotion. `mark_active` clears `expires_at`,
+        so a promotion does not inherit the unconfirmed TTL.
+        """
         now = now or _now()
         rows = self._conn.execute(
-            "SELECT id FROM memory WHERE state='active' AND expires_at IS NOT NULL "
-            "AND expires_at < ?",
+            "SELECT id FROM memory WHERE state IN ('active', 'pending') "
+            "AND expires_at IS NOT NULL AND expires_at <= ? "
+            "ORDER BY created_at ASC, id ASC",
             (now,),
         ).fetchall()
         ids = [r["id"] for r in rows]
@@ -637,14 +679,26 @@ class MemoryStore:
         row = self._conn.execute("SELECT * FROM memory WHERE id=?", (item_id,)).fetchone()
         return self._row_to_item(row) if row else None
 
-    def by_state(self, state: MemoryState, *, limit: int = 200) -> list[MemoryItem]:
-        rows = self._conn.execute(
-            "SELECT * FROM memory WHERE state=? ORDER BY created_at DESC LIMIT ?",
-            (state, limit),
-        ).fetchall()
+    def by_state(self, state: MemoryState, *, limit: int | None = 200) -> list[MemoryItem]:
+        """Rows in `state`, newest first.
+
+        `limit` defaults to 200 for display commands. Pass `None` when a miss
+        is wrong: recall, decay, consolidation, and search. The cap is not a
+        privacy boundary.
+        """
+        if limit is None:
+            rows = self._conn.execute(
+                "SELECT * FROM memory WHERE state=? ORDER BY created_at DESC",
+                (state,),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM memory WHERE state=? ORDER BY created_at DESC LIMIT ?",
+                (state, limit),
+            ).fetchall()
         return [self._row_to_item(r) for r in rows]
 
-    def active(self, *, limit: int = 200) -> list[MemoryItem]:
+    def active(self, *, limit: int | None = 200) -> list[MemoryItem]:
         return self.by_state("active", limit=limit)
 
     def all_items(self) -> list[MemoryItem]:
@@ -655,15 +709,25 @@ class MemoryStore:
         rows = self._conn.execute("SELECT * FROM memory ORDER BY created_at ASC, id ASC").fetchall()
         return [self._row_to_item(r) for r in rows]
 
-    def active_by_actor(self, actor: str, *, limit: int = 200) -> list[MemoryItem]:
+    def active_by_actor(self, actor: str, *, limit: int | None = 200) -> list[MemoryItem]:
         """Active memory attributed to one user (provenance.actor). This is the
         per-user scoping the cross-session user model is built on — it keeps one
-        user's profile out of another's view in a multi-user gateway."""
-        rows = self._conn.execute(
-            "SELECT * FROM memory WHERE state='active' AND actor=? "
-            "ORDER BY created_at DESC LIMIT ?",
-            (actor, limit),
-        ).fetchall()
+        user's profile out of another's view in a multi-user gateway.
+
+        `limit=None` returns every matching row. The default 200 is the display
+        page, same as `active`.
+        """
+        if limit is None:
+            rows = self._conn.execute(
+                "SELECT * FROM memory WHERE state='active' AND actor=? ORDER BY created_at DESC",
+                (actor,),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM memory WHERE state='active' AND actor=? "
+                "ORDER BY created_at DESC LIMIT ?",
+                (actor, limit),
+            ).fetchall()
         return [self._row_to_item(r) for r in rows]
 
     def find_similar_active(self, content: str, source_kind: SourceKind) -> MemoryItem | None:

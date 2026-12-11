@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import stat
 
 from milyonus.core.store import SessionStore
 from milyonus.memory.export import EXPORT_FORMAT, export_document, export_json
@@ -212,6 +213,37 @@ def test_export_is_not_capped_like_the_display_helpers(tmp_path):
         sessions.close()
 
 
+def test_export_survives_a_corrupt_ledger_detail(tmp_path):
+    path = tmp_path / "state.db"
+    memory = MemoryStore(path)
+    sessions = SessionStore(path)
+    try:
+        memory.insert_candidate(
+            "x",
+            trust_tier="T1",
+            provenance=Provenance(source_kind="user-direct"),
+        )
+        memory._conn.execute("UPDATE memory_ledger SET detail=? WHERE seq=1", ("not-json",))
+        memory._conn.commit()
+        doc = export_document(memory, sessions, exported_at=0)
+        assert doc["ledger"][0]["detail"] == {}
+        assert memory.verify_ledger() is False
+    finally:
+        memory.close()
+        sessions.close()
+
+
+def test_cli_diff_rejects_a_bad_window(tmp_path, monkeypatch):
+    monkeypatch.setenv("MILYONUS_HOME", str(tmp_path))
+    from typer.testing import CliRunner
+
+    from milyonus.cli.app import app
+
+    result = CliRunner().invoke(app, ["memory", "diff", "--since", "nope"])
+    assert result.exit_code == 1
+    assert "24h" in result.output
+
+
 def test_cli_export_stdout_and_out_file(tmp_path, monkeypatch):
     monkeypatch.setenv("MILYONUS_HOME", str(tmp_path))
     (tmp_path / ".env").write_text(f"OPENAI_API_KEY={_SECRET}\n", encoding="utf-8")
@@ -255,6 +287,7 @@ def test_cli_export_stdout_and_out_file(tmp_path, monkeypatch):
     written = runner.invoke(app, ["memory", "export", "--out", str(out)])
     assert written.exit_code == 0, written.output
     assert out.is_file()
+    assert stat.S_IMODE(out.stat().st_mode) == 0o600
     saved_text = out.read_text(encoding="utf-8")
     saved = json.loads(saved_text)
     assert _SECRET not in saved_text

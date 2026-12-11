@@ -35,10 +35,15 @@ class TenantStores:
         return self.home / "state.db"
 
     def close(self) -> None:
-        self.memory.close()
-        self.sessions.close()
-        self.vectors.close()
-        self.cron.close()
+        first: Exception | None = None
+        for store in (self.memory, self.sessions, self.vectors, self.cron):
+            try:
+                store.close()
+            except Exception as exc:  # noqa: BLE001 - still close the other stores
+                if first is None:
+                    first = exc
+        if first is not None:
+            raise first
 
     def __enter__(self) -> TenantStores:
         return self
@@ -59,17 +64,18 @@ def open_tenant(tenant_id: str, *, root: Path | None = None) -> TenantStores:
     memory: MemoryStore | None = None
     sessions: SessionStore | None = None
     vectors: VectorIndex | None = None
+    cron: CronStore | None = None
     try:
         memory = MemoryStore(db)
         sessions = SessionStore(db)
         vectors = VectorIndex(db)
         cron = CronStore(db)
     except Exception:
-        for store in (vectors, sessions, memory):
+        for store in (cron, vectors, sessions, memory):
             if store is not None:
                 store.close()
         raise
-    assert memory is not None and sessions is not None and vectors is not None
+    assert memory is not None and sessions is not None and vectors is not None and cron is not None
     return TenantStores(
         tenant_id=tenant_id,
         home=home,

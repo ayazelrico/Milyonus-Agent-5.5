@@ -5,9 +5,11 @@ Milyonus is safe by default, but a public deployment should verify each of these
 
 1. **Never set `gateway_allow_all_users = true`.** The gateway prints a loud
    warning at startup if it is on. Keep default-deny + DM pairing.
-2. **Use a container backend** (`security.sandbox_backend = "docker"`) or run the
-   provided hardened image (`deploy/Dockerfile`): read-only rootfs, non-root,
-   `cap_drop: ALL`, `no-new-privileges`, `pids_limit`.
+2. **Run the hardened image** (`deploy/Dockerfile` / `deploy/compose.yaml`):
+   read-only rootfs, non-root, `cap_drop: ALL`, `no-new-privileges`, `pids_limit`.
+   `security.sandbox_backend = "docker"` is stored and does not change
+   `run_shell`; shell commands still run in that container only because the
+   whole process does.
 3. **Constrain resources** — set container memory/CPU limits.
 4. **Store secrets in `~/.milyonus/.env` with `chmod 600`.** Never in
    `config.toml`, never in the repo. `milyonus doctor` checks the permission.

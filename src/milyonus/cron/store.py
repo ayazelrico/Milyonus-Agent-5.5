@@ -12,7 +12,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from milyonus.config.paths import state_db
+from milyonus.config.paths import create_private_db, restrict_db_file, state_db
 from milyonus.cron.schedule import parse_schedule
 
 _SCHEMA = """
@@ -61,12 +61,15 @@ class CronStore:
     def __init__(self, path: Path | None = None) -> None:
         self.path = path or state_db()
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        create_private_db(self.path)
         self._conn = sqlite3.connect(str(self.path))
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(_SCHEMA)
         self._conn.commit()
+        restrict_db_file(self.path)
 
     def close(self) -> None:
+        restrict_db_file(self.path)
         self._conn.close()
 
     def add(

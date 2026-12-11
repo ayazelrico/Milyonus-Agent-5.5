@@ -1,5 +1,7 @@
 """DM pairing: code format, expiry, lockout, rate limit, default-deny."""
 
+import os
+import stat
 import time
 
 from milyonus.gateway.pairing import PairingManager, generate_code
@@ -13,6 +15,17 @@ def test_code_format():
     code = generate_code()
     assert len(code) == 8
     assert all(c not in "01OIL" for c in code)  # unambiguous alphabet
+
+
+def test_pairing_file_is_private_under_a_wide_umask(tmp_path):
+    old = os.umask(0)
+    try:
+        m = _mgr(tmp_path)
+        m.new_code("telegram")
+        mode = stat.S_IMODE(m.path.stat().st_mode)
+    finally:
+        os.umask(old)
+    assert mode == 0o600
 
 
 def test_default_deny(tmp_path):

@@ -4,8 +4,8 @@ A background pass that runs when the agent is idle or on a cron schedule. It doe
 the housekeeping that keeps verified memory healthy without adding latency to a
 live turn:
 
+  - expire due third-party claims (before they can pick up another confirmation),
   - process pending quarantine items (verify + promote/reject),
-  - expire due third-party claims,
   - drop exact-duplicate active memories (keep the highest-trust one),
   - flag contradictory pairs for review.
 
@@ -50,17 +50,18 @@ async def consolidate(
     store = pipeline.store
     report = ConsolidationReport()
 
-    # 1. Work through the quarantine.
-    report.processed = await pipeline.process_pending()
-
-    # 2. Expire due third-party claims.
+    # 1. Expire due claims before another confirmation pass. A pending T3 row
+    # whose TTL has elapsed must not be promoted by this same run.
     report.expired = len(store.expire_due())
+
+    # 2. Work through whatever quarantine remains.
+    report.processed = await pipeline.process_pending()
 
     # 2b. Trust decay — promotion is a security boundary, not permanent belief.
     # Recompute each active memory's trust; demote below the floor back to
     # quarantine (re-validatable) so unrenewed trust falls on its own.
     now = time.time()
-    for m in store.active():
+    for m in store.active(limit=None):
         score = current_trust(
             m.trust_tier,
             m.last_reaffirmed_at,
@@ -77,7 +78,7 @@ async def consolidate(
             report.demoted += 1
 
     # 3. Dedupe exact-content active memories (keep highest trust).
-    active = store.active()
+    active = store.active(limit=None)
     by_content: dict[str, list] = {}
     for m in active:
         by_content.setdefault(m.content.strip(), []).append(m)
@@ -92,7 +93,7 @@ async def consolidate(
     # 4. Flag likely contradictions (very similar content, opposite polarity is
     #    hard to detect lexically, so we surface high-similarity distinct pairs
     #    for human review rather than auto-acting).
-    remaining = store.active()
+    remaining = store.active(limit=None)
     for i, a in enumerate(remaining):
         for b in remaining[i + 1 :]:
             if a.content == b.content:

@@ -13,6 +13,7 @@ allowlisted by the operator).
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import time
 from dataclasses import asdict, dataclass, field
@@ -78,8 +79,18 @@ class PairingManager:
             return PairingState()
 
     def _save(self) -> None:
-        self.path.write_text(json.dumps(asdict(self._state), ensure_ascii=False))
-        self.path.chmod(0o600)
+        """Replace the file with mode 0o600. Do not create it world-readable first."""
+        payload = json.dumps(asdict(self._state), ensure_ascii=False).encode("utf-8")
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, payload)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp, self.path)
+        if not self.path.is_symlink():
+            self.path.chmod(0o600)
 
     # --- operator side: create a code ----------------------------------
 

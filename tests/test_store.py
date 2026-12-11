@@ -23,6 +23,17 @@ def test_history_order(tmp_path):
     assert [h["content"] for h in hist] == ["ilk", "ikinci"]
 
 
+def test_fts_search_does_not_raise_on_operator_syntax(tmp_path):
+    s = _store(tmp_path)
+    sid = s.create_session("cli")
+    s.append_message(sid, turn=0, role="user", content="hello world")
+    for query in ('"', "AND", "*", "hello", "foo OR bar", ""):
+        hits = s.search(query)
+        assert isinstance(hits, list)
+    assert len(s.search("hello")) == 1
+    s.close()
+
+
 def test_fts_search(tmp_path):
     s = _store(tmp_path)
     sid = s.create_session("cli")

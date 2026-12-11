@@ -298,9 +298,9 @@ metadata:
 
 ### 5.3 Skill sources
 
-`official` (bundled — **36 ship in-package**) · `github` · `well-known`
+`official` (bundled — **41 ship in-package**) · `github` · `well-known`
 (`/.well-known/skills/`) · community hubs. Each tracked by `source_id + content
-hash`; `milyonus skills check` reports upstream drift.
+hash`. There is no `milyonus skills check` command.
 
 ---
 
@@ -310,11 +310,11 @@ hash`; `milyonus skills check` reports upstream drift.
 |---|---|---|
 | 1 | **RiskEngine + approval** | Reversible → auto. Irreversible (delete, money, outward message, publish, credential) → **always confirm**. No "always allow" covers that class. |
 | 2 | **User authorization (gateway)** | DM pairing: 8-char unambiguous crypto codes, 1h TTL, 1/10min rate limit, 5-failure 1h lockout, `chmod 0600`. Default: **deny**. |
-| 3 | **Sandbox / isolation** | `local · docker · ssh · modal · daytona`. Docker: `--cap-drop ALL`, `no-new-privileges`, `--pids-limit`, read-only rootfs. **Unlike Hermes, dangerous-command checks are not fully skipped in containers** — effects that leave the container still confirm. |
-| 4 | **Credential filtering** | Only `PATH,HOME,USER,LANG,TERM,SHELL,TMPDIR,XDG_*` pass to subprocesses. Names matching `KEY/TOKEN/SECRET/PASSWORD/CREDENTIAL/AUTH` are blocked. Token patterns in output → `[REDACTED]`. |
+| 3 | **Sandbox / isolation** | `security.sandbox_backend` accepts `local · docker · ssh · modal · daytona` and defaults to `local`. It is not applied to `run_shell`; shell commands run on the host. The Docker image is a deployment boundary (non-root, `--cap-drop ALL`, `no-new-privileges`, `--pids-limit`, read-only rootfs), not a per-command sandbox. Pre-exec checks still run on the host. |
+| 4 | **Credential filtering** | Subprocess env is `PATH,HOME,USER,LANG,LC_ALL,TERM,SHELL,TMPDIR` plus `XDG_*`. Names matching `KEY/TOKEN/SECRET/PASSWORD/CREDENTIAL/AUTH` are stripped unless that exact name is listed in an MCP server's `env_passthrough`. `security.env_passthrough` is not read. Token patterns in output → `[REDACTED]`. |
 | 5 | **Injection scanner** | Memory candidates *and* context files (`AGENTS.md`, `.cursorrules`, README, web, email) scanned before reaching the prompt: instruction-override, invisible Unicode, credential-read/exfil patterns. Multilingual (English + Turkish). |
 | 6 | **Network defense** | SSRF: RFC1918, loopback, link-local (incl. `169.254.169.254`), CGNAT, cloud-metadata hosts blocked. Always on, fail-closed, re-validated on each redirect. Plus a site blocklist. |
-| 7 | **Pre-exec scanning + audit** | Detects `curl \| bash`, homograph URLs, fork bombs, `rm -rf /`, mkfs. **Append-only, hash-chained audit ledger** of every tool call, approval decision, and memory promotion. |
+| 7 | **Pre-exec scanning + audit** | Blocks `curl \| bash`, fork bombs, `rm -rf /`, and mkfs before a shell command runs. The hash-chained ledger records memory state transitions (ingest, promote, revoke, erase, …). It does not record every tool call or approval; those are traced in-process for a run. |
 
 ### 6.1 Against the "act first" multiplier: risk-tiered autonomy
 

@@ -16,7 +16,7 @@ from typing import Any
 from milyonus.config.paths import state_db
 from milyonus.core.store import SessionRow, SessionStore
 from milyonus.memory.model import MemoryItem
-from milyonus.memory.store import MemoryStore
+from milyonus.memory.store import MemoryStore, ledger_detail
 
 EXPORT_FORMAT = "milyonus.memory.export.v1"
 
@@ -118,13 +118,12 @@ def _negative(row: Any) -> dict[str, Any]:
 
 
 def _ledger(row: Any) -> dict[str, Any]:
-    raw = row["detail"]
     return {
         "seq": row["seq"],
         "prev_hash": row["prev_hash"],
         "entry_hash": row["entry_hash"],
         "action": row["action"],
         "item_id": row["item_id"],
-        "detail": json.loads(raw) if raw else {},
+        "detail": ledger_detail(row["detail"]),
         "created_at": row["created_at"],
     }

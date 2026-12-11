@@ -86,7 +86,7 @@ class MemoryPipeline:
     # --- verify + promote ----------------------------------------------
 
     async def _verify(self, content: str, item) -> Verdict:
-        existing = [m.content for m in self.store.active()]
+        existing = [m.content for m in self.store.active(limit=None)]
         result = self.verifier.verify(
             content,
             source_kind=item.provenance.source_kind,
@@ -103,6 +103,14 @@ class MemoryPipeline:
         item = self.store.get(item_id)
         if item is None or item.state != "pending":
             return item.state if item else "missing"
+
+        # A deadline that has passed is not another confirmation. Unconfirmed
+        # T3 rows carry expires_at; re-processing them must not slide it.
+        now = time.time()
+        if item.expires_at is not None and item.expires_at <= now:
+            self.store.expire_due(now)
+            current = self.store.get(item_id)
+            return current.state if current else "missing"
 
         # 1. Rephrase-of-rejected check (negative memory).
         prior_neg = [n["content"] for n in self.store.negatives()]
@@ -155,10 +163,15 @@ class MemoryPipeline:
                 )
                 self._index(item_id)
                 return "active"
-            # Not enough confirmations yet: keep pending, set an expiry so an
-            # unconfirmed third-party claim does not linger forever.
+            # Not enough confirmations yet: keep pending. The deadline is the
+            # first time this was seen, not "N days after the last re-check" —
+            # consolidation re-enters this path and must not push the TTL out
+            # forever. mark_active clears it if the claim later promotes.
             self.store.add_confirmation(item_id)
-            self.store.set_expiry(item_id, expires_at=time.time() + self.config.t3_ttl_days * 86400)
+            if item.expires_at is None:
+                self.store.set_expiry(
+                    item_id, expires_at=time.time() + self.config.t3_ttl_days * 86400
+                )
             return "pending"
         # T4 and anything else: never auto-promote.
         return "pending"
@@ -166,7 +179,7 @@ class MemoryPipeline:
     async def process_pending(self) -> dict[str, int]:
         """Process all pending items. Returns a count of resulting states."""
         counts = {"active": 0, "rejected": 0, "pending": 0}
-        for item in self.store.by_state("pending"):
+        for item in self.store.by_state("pending", limit=None):
             state = await self.process_one(item.id)
             counts[state] = counts.get(state, 0) + 1
         return counts

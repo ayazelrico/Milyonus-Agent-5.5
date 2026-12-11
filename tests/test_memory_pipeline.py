@@ -1,5 +1,7 @@
 """The pipeline enforces the trust-tier promotion rules and poisoning defenses."""
 
+import time
+
 import pytest
 
 from milyonus.config.schema import MemoryConfig
@@ -54,6 +56,36 @@ async def test_third_party_needs_confirmations(tmp_path):
     assert await p.process_one(mid) == "pending"
     # Second pass: now confirmations reach the threshold -> active.
     assert await p.process_one(mid) == "active"
+
+
+async def test_t3_deadline_does_not_slide_and_promotion_clears_it(tmp_path):
+    p = _pipe(tmp_path, t3_confirmations_required=3)
+    mid = p.propose(
+        "Paris Fransa'nın başkentidir.", source_kind="third-party", source_uri="http://a"
+    )
+    assert await p.process_one(mid) == "pending"
+    first = p.store.get(mid).expires_at
+    assert first is not None
+    assert await p.process_one(mid) == "pending"
+    assert p.store.get(mid).expires_at == first
+    assert p.store.get(mid).confirmations == 2
+
+    p.store._conn.execute("UPDATE memory SET expires_at=? WHERE id=?", (time.time() - 5, mid))
+    p.store._conn.commit()
+    assert await p.process_one(mid) == "expired"
+    assert p.store.get(mid).state == "expired"
+    assert p.store.verify_ledger() is True
+
+
+async def test_promoted_t3_does_not_keep_the_pending_ttl(tmp_path):
+    p = _pipe(tmp_path, t3_confirmations_required=2)
+    mid = p.propose(
+        "Paris Fransa'nın başkentidir.", source_kind="third-party", source_uri="http://a"
+    )
+    assert await p.process_one(mid) == "pending"
+    assert await p.process_one(mid) == "active"
+    assert p.store.get(mid).expires_at is None
+    assert p.store.expire_due(now=time.time() + 86400 * 40) == []
 
 
 async def test_subagent_never_autopromotes(tmp_path):

@@ -32,8 +32,9 @@ from milyonus.config.schema import MemoryConfig
 from milyonus.memory.model import MemoryItem, SourceKind
 from milyonus.memory.pipeline import MemoryPipeline
 from milyonus.memory.semantic import SemanticMemory
-from milyonus.memory.store import MemoryStore
+from milyonus.memory.store import MemoryStore, ledger_detail
 from milyonus.memory.trust import current_trust
+from milyonus.security.redact import redact
 from milyonus.version import __version__
 
 # Versions this server can answer. The in-repo client sends 2024-11-05.
@@ -337,7 +338,8 @@ class MemoryMCPServer:
         except _ToolError as exc:
             return _tool_failure(exc.code, exc.message)
         except Exception as exc:  # noqa: BLE001 - a tool failure must not drop the session
-            return _tool_failure("internal", str(exc))
+            # The client is often a model. Exception text can carry a key or a path.
+            return _tool_failure("internal", redact(str(exc)))
         return _tool_ok(payload)
 
     def _search(self, arguments: dict) -> dict[str, Any]:
@@ -366,7 +368,7 @@ class MemoryMCPServer:
         needle = query.casefold()
         now = time.time()
         hits = []
-        for item in self.store.active():
+        for item in self.store.active(limit=None):
             if needle not in item.content.casefold():
                 continue
             hits.append(_substring_hit(item, _trust(item, now, self.config)))
@@ -592,14 +594,13 @@ def _ledger_for(store: MemoryStore, item_id: str) -> list[dict[str, Any]]:
     for row in store.ledger_chain():
         if row["item_id"] != item_id:
             continue
-        raw = row["detail"]
         entries.append(
             {
                 "seq": row["seq"],
                 "action": row["action"],
                 "prev_hash": row["prev_hash"],
                 "entry_hash": row["entry_hash"],
-                "detail": json.loads(raw) if raw else {},
+                "detail": ledger_detail(row["detail"]),
                 "created_at": row["created_at"],
             }
         )

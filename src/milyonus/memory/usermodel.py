@@ -64,8 +64,11 @@ class UserModel:
 
     # --- read: the durable representation -------------------------------
 
-    def facts(self, *, limit: int = 200) -> list[MemoryItem]:
-        """This user's promoted memory, highest trust first."""
+    def facts(self, *, limit: int | None = 200) -> list[MemoryItem]:
+        """This user's promoted memory, highest trust first.
+
+        `limit=None` is the full set. The default 200 is a page, not the model.
+        """
         items = self.store.active_by_actor(self.user_ref, limit=limit)
         return sorted(items, key=lambda m: (_TIER_RANK.get(m.trust_tier, 9), -m.created_at))
 
@@ -84,7 +87,7 @@ class UserModel:
         now = time.time()
         lines: list[str] = []
         used = 0
-        for m in self.facts():
+        for m in self.facts(limit=None):
             line = f"[{m.trust_tier} {self._trust(m, now):.2f}] {m.content.strip()}"
             if used + len(line) + 1 > budget:
                 break
@@ -101,12 +104,14 @@ class UserModel:
                 return [(r.item, r.score) for r in recalls]
         now = time.time()
         q = query.casefold()
-        hits = [(m, self._trust(m, now)) for m in self.facts() if q in m.content.casefold()]
+        hits = [
+            (m, self._trust(m, now)) for m in self.facts(limit=None) if q in m.content.casefold()
+        ]
         hits.sort(key=lambda t: t[1], reverse=True)
         return hits[: (k or self.config.vector_recall_k)]
 
     def stats(self) -> dict[str, int]:
-        facts = self.store.active_by_actor(self.user_ref)
+        facts = self.store.active_by_actor(self.user_ref, limit=None)
         tiers: dict[str, int] = {}
         for m in facts:
             tiers[m.trust_tier] = tiers.get(m.trust_tier, 0) + 1
