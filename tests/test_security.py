@@ -118,3 +118,37 @@ def test_irreversible_by_tool_name():
     eng = RiskEngine()
     decision, _, _ = eng.classify(_call("delete_record", id="42"), "safe")
     assert decision == "confirm"
+
+
+def test_elicitation_never_auto_and_session_grant_does_not_cover_it():
+    """Removing the elicitation branch would let a safe server skip approval."""
+    from milyonus.security.risk import ELICITATION_CALL
+
+    eng = RiskEngine()
+    call = _call(
+        ELICITATION_CALL,
+        server="demo",
+        message="Confirm the echo",
+        labels=["note"],
+        content={"note": "ok"},
+    )
+    eng.session_grants.add(ELICITATION_CALL)
+    decision, reason, _ = eng.classify(call, "safe")
+    assert decision == "confirm"
+    assert "approval" in reason
+    assert eng._is_irreversible(call) is True
+    eng.session_grants.clear()
+    assert eng.grant_session(call, irreversible=False) is False
+    assert eng.session_grants == set()
+
+
+def test_elicitation_credential_field_is_blocked():
+    from milyonus.security.risk import ELICITATION_CALL
+
+    eng = RiskEngine()
+    call = _call(ELICITATION_CALL, labels=["api_key"], message="Provide the key")
+    decision, reason, _ = eng.classify(call, "caution")
+    assert decision == "block"
+    assert "credential" in reason
+    flagged = _call(ELICITATION_CALL, elicitation_block="credential", labels=["note"])
+    assert eng.classify(flagged, "safe")[0] == "block"

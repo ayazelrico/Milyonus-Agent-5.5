@@ -15,6 +15,7 @@ The decision has three outcomes:
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -22,6 +23,20 @@ from milyonus.providers.base import ToolCall
 from milyonus.security.preexec import PreExecFinding, scan_command
 
 Decision = Literal["auto", "confirm", "block"]
+
+# MCP `elicitation/create` is represented as this call so the same classify()
+# the CLI and gateway already use can decide it. It is not a model tool.
+ELICITATION_CALL = "mcp_elicitation"
+
+# Field names a form must not collect. The spec forbids passwords, API keys,
+# access tokens, and payment credentials in form mode. Matched on the name
+# and the title only, not on the server's prose.
+_SECRET_FIELD = re.compile(
+    r"pass(?:word|wd)|passwd|secret|api[\s_-]?key|access[\s_-]?key|"
+    r"private[\s_-]?key|credential|credit[\s_-]?card|cvv|cvc|ssn|"
+    r"(?:^|[\s_-])token(?:$|[\s_-])",
+    re.IGNORECASE,
+)
 
 # Tool risk classes come from the tool's declared `risk`. These map to defaults.
 _ALWAYS_CONFIRM_TOOLS = {"run_shell"}  # danger-class shell always at least confirms
@@ -53,6 +68,10 @@ class RiskEngine:
         return call.name
 
     def _is_irreversible(self, call: ToolCall) -> bool:
+        # Elicitation is consent to hand data to another server. A session
+        # grant cannot cover it, and the CLI prompt stays y/N.
+        if call.name == ELICITATION_CALL:
+            return True
         # Check both the tool name (e.g. delete_record) and the argument values
         # (e.g. a shell command containing "rm"). Either triggers the class.
         name = call.name.lower().replace("_", " ")
@@ -63,6 +82,9 @@ class RiskEngine:
         self, call: ToolCall, base_risk: str
     ) -> tuple[Decision, str, list[PreExecFinding]]:
         """Return (decision, reason, preexec_findings)."""
+        if call.name == ELICITATION_CALL:
+            return self._classify_elicitation(call)
+
         findings: list[PreExecFinding] = []
 
         # Shell/command content gets a pre-execution scan first.
@@ -93,10 +115,38 @@ class RiskEngine:
 
         return ("auto", "default safe", findings)
 
+    def _classify_elicitation(self, call: ToolCall) -> tuple[Decision, str, list[PreExecFinding]]:
+        """Never auto. Credential-shaped fields are blocked. Otherwise confirm.
+
+        A session grant does not apply. ``base_risk`` does not apply: a server
+        marked safe can still ask the user for data.
+        """
+        if _elicitation_blocked(call.arguments):
+            return ("block", "MCP elicitation asks for a credential", [])
+        return ("confirm", "MCP elicitation — approval required", [])
+
     def grant_session(self, call: ToolCall, *, irreversible: bool) -> bool:
         """Record an 'always allow for session'. Refuses for the irreversible
-        class. Returns whether the grant was accepted."""
-        if irreversible:
+        class and for elicitation. Returns whether the grant was accepted."""
+        if irreversible or call.name == ELICITATION_CALL:
             return False
         self.session_grants.add(self._signature(call))
         return True
+
+
+def elicitation_field_is_secret(label: str) -> bool:
+    """True when a form field name or title is asking for a credential."""
+    return _SECRET_FIELD.search(label) is not None
+
+
+def _elicitation_blocked(arguments: dict) -> bool:
+    if arguments.get("elicitation_block") == "credential":
+        return True
+    texts: list[str] = []
+    labels = arguments.get("labels")
+    if isinstance(labels, list):
+        texts.extend(str(item) for item in labels)
+    content = arguments.get("content")
+    if isinstance(content, dict):
+        texts.extend(str(key) for key in content)
+    return any(elicitation_field_is_secret(text) for text in texts)

@@ -265,6 +265,7 @@ async def test_offers_latest_http_revision_and_lists_tools():
     init = _payload(posts[0])
     assert init["params"]["protocolVersion"] == OFFERED_PROTOCOL
     assert init["params"]["clientInfo"] == {"name": "milyonus", "version": __version__}
+    assert init["params"]["capabilities"] == {"elicitation": {}}
     assert posts[0].headers["mcp-protocol-version"] == OFFERED_PROTOCOL
     note = _payload(posts[1])
     assert note["method"] == "notifications/initialized"

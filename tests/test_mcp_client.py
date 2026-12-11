@@ -46,6 +46,7 @@ def _inbound(record: Path) -> list[dict]:
 def _offered_version(record: Path) -> str:
     init = next(msg for msg in _inbound(record) if msg.get("method") == "initialize")
     assert init["params"]["clientInfo"] == {"name": "milyonus", "version": __version__}
+    assert init["params"]["capabilities"] == {"elicitation": {"form": {}}}
     return init["params"]["protocolVersion"]
 
 

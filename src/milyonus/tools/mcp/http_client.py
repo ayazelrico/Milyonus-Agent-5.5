@@ -28,13 +28,20 @@ Wire rules, matching the memory server:
 * The request body is at most the server's 1 MiB cap. A response larger than
   10 MiB (the stdio client's frame cap) is an error.
 * Tool text is redacted. The bearer token is not copied into errors.
+* A server ``elicitation/create`` on the response stream is answered with a
+  separate POST before the rest of that stream is read. The answer is
+  ``decline`` unless the approval gate allows the exact default content.
+  URL elicitation is rejected and is not opened. The reply expects HTTP 202
+  and an empty body. Any other server request is method-not-found.
 """
 
 from __future__ import annotations
 
 import asyncio
+import codecs
 import contextlib
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -43,6 +50,11 @@ import httpx
 from milyonus.mcp.http_server import DEFAULT_MAX_BODY_BYTES, HTTP_PROTOCOL_VERSIONS
 from milyonus.security.redact import redact
 from milyonus.tools.mcp.client import bind_mcp_tools, mcp_tool_text
+from milyonus.tools.mcp.elicitation import (
+    client_capabilities,
+    is_server_request,
+    response_for_server_request,
+)
 from milyonus.tools.mcp.http_url import (
     ensure_http_resolves_to_loopback,
     validate_streamable_http_url,
@@ -57,6 +69,8 @@ _MAX_RESPONSE_BYTES = 10 * 1024 * 1024
 # Visible ASCII, long enough for a UUID or a JWT, short of an unbounded header.
 _MAX_SESSION_ID = 1024
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
+# One SSE event ends at a blank line. ``\r\n\r\n`` is checked before ``\n\n``.
+_SSE_BOUNDARY = re.compile(r"\r\n\r\n|\n\n|\r\r")
 
 
 @dataclass(frozen=True)
@@ -184,6 +198,10 @@ class StreamableHTTPClient:
         self._lock = asyncio.Lock()
         self._session_id: str | None = None
         self.protocol_version: str | None = None
+        # Config name, so an approval prompt can say which server asked.
+        # ``danger`` until ``as_tools`` applies the server's configured risk.
+        self.server_name = "mcp"
+        self.server_risk = "danger"
 
     def _open_http(self) -> httpx.AsyncClient:
         if self._http is None:
@@ -206,7 +224,7 @@ class StreamableHTTPClient:
                     "initialize",
                     {
                         "protocolVersion": OFFERED_PROTOCOL,
-                        "capabilities": {},
+                        "capabilities": client_capabilities(OFFERED_PROTOCOL),
                         "clientInfo": {"name": "milyonus", "version": __version__},
                     },
                     adopt_session=True,
@@ -231,6 +249,7 @@ class StreamableHTTPClient:
 
     async def as_tools(self, *, prefix: str = "mcp", risk: str = "caution") -> list[Tool]:
         """Wrap the server's tools as Milyonus Tools (namespaced by prefix)."""
+        self.server_risk = risk
         return bind_mcp_tools(self, await self.list_tools(), prefix=prefix, risk=risk)
 
     async def close(self) -> None:
@@ -289,15 +308,16 @@ class StreamableHTTPClient:
     async def _request_locked(self, method: str, params: dict, *, adopt_session: bool) -> dict:
         self._next_id += 1
         rid = self._next_id
-        reply = await self._post(
+        matched: dict | None = None
+        async for msg in self._iter_post_messages(
             {"jsonrpc": "2.0", "id": rid, "method": method, "params": params},
             adopt_session=adopt_session,
-        )
-        self._reject_redirect(reply)
-        if reply.status != 200:
-            raise self._fail(f"MCP HTTP request returned {reply.status}", reply.body)
-        matched: dict | None = None
-        for msg in self._messages(reply):
+        ):
+            if is_server_request(msg):
+                if msg.get("id") == rid:
+                    raise RuntimeError("MCP server request used the client's request id")
+                await self._reply_to_server(msg)
+                continue
             if msg.get("id") != rid:
                 continue
             if matched is not None:
@@ -311,6 +331,22 @@ class StreamableHTTPClient:
         if not isinstance(result, dict):
             raise RuntimeError("MCP result is not a JSON object")
         return result
+
+    async def _reply_to_server(self, msg: dict) -> None:
+        """POST the JSON-RPC response for a server request. Expect 202, no body.
+
+        This runs while the original response stream is still open, so the
+        server can finish that stream after it sees the decision.
+        """
+        payload = await response_for_server_request(
+            msg, server=self.server_name, risk=self.server_risk
+        )
+        reply = await self._post(payload, adopt_session=False)
+        self._reject_redirect(reply)
+        if reply.status != 202:
+            raise self._fail(f"MCP HTTP client response returned {reply.status}", reply.body)
+        if reply.body.strip():
+            raise RuntimeError("MCP HTTP client response returned a body")
 
     async def _notify_locked(self, method: str, params: dict | None) -> None:
         payload: dict = {"jsonrpc": "2.0", "method": method}
@@ -346,6 +382,90 @@ class StreamableHTTPClient:
         self._take_session(reply.session, adopt=adopt_session)
         return reply
 
+    async def _iter_post_messages(self, payload: dict, *, adopt_session: bool):
+        """Yield JSON-RPC objects from one POST as soon as each one is complete.
+
+        The session id is taken from the headers before the body is read, so a
+        server request in the body can be answered on a second connection
+        while this stream is still open. A non-200 response does not adopt a
+        session.
+        """
+        http = self._http
+        if http is None:
+            raise RuntimeError("MCP server is not running")
+        encoded = json.dumps(payload).encode("utf-8")
+        if b"\n" in encoded or b"\r" in encoded:
+            raise RuntimeError("refusing to write an MCP message with an embedded newline")
+        if len(encoded) > self._max_request_bytes:
+            raise RuntimeError(f"MCP HTTP request exceeds {self._max_request_bytes} bytes")
+        try:
+            async with http.stream(
+                "POST", self.url, headers=self._headers(body=True), content=encoded
+            ) as response:
+                status = response.status_code
+                if status in _REDIRECTS:
+                    await self._drain(response)
+                    raise RuntimeError("MCP HTTP redirect was not followed")
+                session_values = response.headers.get_list("mcp-session-id")
+                if len(session_values) > 1:
+                    raise RuntimeError("MCP HTTP session id was duplicated")
+                if status != 200:
+                    body = await self._collect(response)
+                    raise self._fail(f"MCP HTTP request returned {status}", body)
+                session = session_values[0] if session_values else None
+                self._take_session(session, adopt=adopt_session)
+                media = _media_type(response.headers.get("content-type"))
+                async for msg in self._iter_body(response, media):
+                    yield msg
+        except httpx.HTTPError as exc:
+            raise self._fail(f"MCP HTTP request failed ({type(exc).__name__})") from exc
+
+    async def _drain(self, response: httpx.Response) -> None:
+        total = 0
+        async for chunk in response.aiter_bytes():
+            total += len(chunk)
+            if total > self._max_response_bytes:
+                return
+
+    async def _collect(self, response: httpx.Response) -> bytes:
+        buf = bytearray()
+        async for chunk in response.aiter_bytes():
+            if len(buf) + len(chunk) > self._max_response_bytes:
+                raise RuntimeError(f"MCP HTTP response exceeds {self._max_response_bytes} bytes")
+            buf.extend(chunk)
+        return bytes(buf)
+
+    async def _iter_body(self, response: httpx.Response, media: str | None):
+        if media == "application/json":
+            yield _decode_object(_decode_body(await self._collect(response)), event=False)
+            return
+        if media != "text/event-stream":
+            raise RuntimeError("MCP HTTP response is not JSON or event-stream")
+        decoder = codecs.getincrementaldecoder("utf-8")()
+        parser = _SSEBuffer()
+        total = 0
+        count = 0
+        try:
+            async for chunk in response.aiter_bytes():
+                total += len(chunk)
+                if total > self._max_response_bytes:
+                    raise RuntimeError(
+                        f"MCP HTTP response exceeds {self._max_response_bytes} bytes"
+                    )
+                for msg in parser.feed(decoder.decode(chunk)):
+                    count += 1
+                    yield msg
+            for msg in parser.feed(decoder.decode(b"", final=True)):
+                count += 1
+                yield msg
+            for msg in parser.finish():
+                count += 1
+                yield msg
+        except UnicodeDecodeError as exc:
+            raise RuntimeError("MCP HTTP response is not UTF-8") from exc
+        if count == 0:
+            raise RuntimeError("MCP HTTP event stream had no message")
+
     async def _read_response(self, response: httpx.Response) -> _Reply:
         status = response.status_code
         media = _media_type(response.headers.get("content-type"))
@@ -374,16 +494,6 @@ class StreamableHTTPClient:
         if text != self._session_id:
             raise RuntimeError("MCP HTTP session id changed")
 
-    def _messages(self, reply: _Reply) -> list[dict]:
-        if reply.media == "application/json":
-            return [_decode_object(_decode_body(reply.body), event=False)]
-        if reply.media == "text/event-stream":
-            messages = _parse_sse(_decode_body(reply.body))
-            if not messages:
-                raise RuntimeError("MCP HTTP event stream had no message")
-            return messages
-        raise RuntimeError("MCP HTTP response is not JSON or event-stream")
-
     async def _delete(self, http: httpx.AsyncClient, session: str) -> None:
         headers = {
             "Accept": "application/json, text/event-stream",
@@ -403,6 +513,32 @@ class StreamableHTTPClient:
                     return
         except httpx.HTTPError:
             return
+
+
+class _SSEBuffer:
+    """Split an SSE byte stream into JSON-RPC objects as each event completes."""
+
+    def __init__(self) -> None:
+        self._buf = ""
+
+    def feed(self, text: str) -> list[dict]:
+        self._buf += text
+        found: list[dict] = []
+        while True:
+            match = _SSE_BOUNDARY.search(self._buf)
+            if match is None:
+                break
+            event = self._buf[: match.end()]
+            self._buf = self._buf[match.end() :]
+            found.extend(_parse_sse(event))
+        return found
+
+    def finish(self) -> list[dict]:
+        if not self._buf:
+            return []
+        tail = self._buf
+        self._buf = ""
+        return _parse_sse(tail)
 
 
 def _positive_cap(value: int | None, default: int) -> int:

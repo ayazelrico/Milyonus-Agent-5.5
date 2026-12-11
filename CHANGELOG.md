@@ -40,6 +40,22 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
   `<data>/t` is rejected, so tenant homes cannot be redirected as a group.
 
 ### Added
+- MCP client elicitation goes through the existing approval path. A server
+  `elicitation/create` (form mode) is classified by the RiskEngine as
+  `mcp_elicitation`: never automatic, and a session grant does not cover it.
+  Credential-shaped field names and titles are blocked. The interactive CLI
+  and a channel turn ask with the same approval callback as a tool call.
+  There is no separate form UI. `accept` sends only the schema defaults (or
+  a single `const`) that the approval was shown. A denial, a block, a missing
+  callback, or a required field with no default answers `decline` and sends
+  no field values. Connect and `milyonus mcp tools` do not install the
+  callback, so an elicitation there is declined. URL mode is not declared.
+  It is JSON-RPC `-32602` and is not opened or fetched. Any other
+  server request is method-not-found. On Streamable HTTP the answer is a
+  separate POST (HTTP 202, empty body) before the rest of the response
+  stream is read. Stdio offers `2025-11-25` and declares `elicitation.form`.
+  The HTTP client offers `2025-06-18` and declares an empty `elicitation`
+  object, which is form mode.
 - Streamable HTTP for the MCP client. An `[[mcp_servers]]` entry may set
   `url` instead of `command`. The client POSTs one JSON-RPC message to that
   endpoint. `Accept` is `application/json` and `text/event-stream`. A response

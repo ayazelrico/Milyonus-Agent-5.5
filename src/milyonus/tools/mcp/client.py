@@ -11,11 +11,17 @@ larger than asyncio's 64 KiB pipe default, up to 10 MiB. A blank or non-JSON
 line on stdout is skipped. A line with two JSON values, a JSON value that is
 not an object, or bytes that are not UTF-8 is an error.
 
-This client speaks the initialize handshake only. It offers ``2025-11-25`` and
+This client speaks the initialize handshake. It offers ``2025-11-25`` and
 accepts ``2025-11-25``, ``2025-06-18``, ``2025-03-26``, and ``2024-11-05``.
 Any other ``protocolVersion`` closes the server before
 ``notifications/initialized``. It does not speak ``2026-07-28`` (no
 ``initialize``, ``server/discover`` instead).
+
+A server ``elicitation/create`` request is answered through the installed
+approval gate (see ``milyonus.tools.mcp.elicitation``). With no gate, or when
+the gate does not allow the exact default content, the answer is ``decline``.
+URL elicitation is rejected and is not opened. Any other server request is
+JSON-RPC method-not-found.
 """
 
 from __future__ import annotations
@@ -27,6 +33,11 @@ import os
 from typing import Any
 
 from milyonus.security.redact import redact, safe_env
+from milyonus.tools.mcp.elicitation import (
+    client_capabilities,
+    is_server_request,
+    response_for_server_request,
+)
 from milyonus.tools.registry import Tool
 from milyonus.version import __version__
 
@@ -96,6 +107,10 @@ class MCPClient:
         self._lock = asyncio.Lock()
         # Set only after the server answers with a version this client accepts.
         self.protocol_version: str | None = None
+        # Config name, so an approval prompt can say which server asked.
+        # ``danger`` until ``as_tools`` applies the server's configured risk.
+        self.server_name = "mcp"
+        self.server_risk = "danger"
 
     async def start(self) -> None:
         self._proc = await asyncio.create_subprocess_exec(
@@ -111,7 +126,7 @@ class MCPClient:
                 "initialize",
                 {
                     "protocolVersion": _LATEST_PROTOCOL_VERSION,
-                    "capabilities": {},
+                    "capabilities": client_capabilities(_LATEST_PROTOCOL_VERSION),
                     "clientInfo": {"name": "milyonus", "version": __version__},
                 },
             )
@@ -186,6 +201,15 @@ class MCPClient:
             await self._send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
             while True:
                 msg = await self._read_message()
+                if is_server_request(msg):
+                    if msg.get("id") == rid:
+                        raise RuntimeError("MCP server request used the client's request id")
+                    await self._send(
+                        await response_for_server_request(
+                            msg, server=self.server_name, risk=self.server_risk
+                        )
+                    )
+                    continue
                 if msg.get("id") == rid:
                     if "error" in msg:
                         raise RuntimeError(redact(str(msg["error"])))
@@ -204,6 +228,7 @@ class MCPClient:
 
     async def as_tools(self, *, prefix: str = "mcp", risk: str = "caution") -> list[Tool]:
         """Wrap the server's tools as Milyonus Tools (namespaced by prefix)."""
+        self.server_risk = risk
         return bind_mcp_tools(self, await self.list_tools(), prefix=prefix, risk=risk)
 
     async def close(self) -> None:

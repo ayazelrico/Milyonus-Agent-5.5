@@ -41,6 +41,7 @@ from milyonus.skills.tool import make_skill_tools
 from milyonus.tools.browser.tools import make_browser_tools
 from milyonus.tools.email.tools import make_email_tools
 from milyonus.tools.fs.tools import make_fs_tools
+from milyonus.tools.mcp.elicitation import bind_approval_gate, reset_approval_gate
 from milyonus.tools.registry import ToolRegistry
 from milyonus.tools.terminal.tools import make_shell_tool
 from milyonus.tools.vision.tools import make_vision_tools
@@ -241,6 +242,9 @@ async def _run_session(root: Path) -> int:
         on_tool=on_tool,
         max_output_tokens=cfg.provider.max_output_tokens,
     )
+    # After connect. An elicitation during initialize or tools/list has no
+    # gate and is declined, so a server cannot stall startup on a prompt.
+    gate = bind_approval_gate(risk_engine, approve)
 
     history: list[Message] = []
     ptk: PromptSession = PromptSession()
@@ -293,6 +297,7 @@ async def _run_session(root: Path) -> int:
     except Exception:  # noqa: BLE001 - reflection must never break shutdown
         pass
 
+    reset_approval_gate(gate)
     await mcp_manager.close()
     store.close()
     mem_store.close()

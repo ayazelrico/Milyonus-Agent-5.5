@@ -161,3 +161,10 @@ message at a time. It offers `2025-06-18` and keeps `2025-06-18` or
 `2025-03-26`. It accepts a JSON body or SSE `event: message`. It does not
 open the GET stream this server answers with 405. A stdio `command` entry is
 a different client. See "Connecting MCP servers" in the README.
+
+If that peer sends `elicitation/create` on the response stream, the client
+answers it with a separate POST before reading the rest of the stream. The
+answer is the approval decision described in the README: form defaults only
+after the RiskEngine and the interactive approval callback allow them, and
+`decline` otherwise. URL mode is rejected with `-32602` and is not fetched.
+The POST expects HTTP 202 and an empty body.
