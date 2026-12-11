@@ -8,6 +8,7 @@ An open-source, self-improving autonomous agent with a verified-memory core.
 - [Comparison](comparison.md) — how Milyonus differs from Hermes-style agents.
 - [Production](production.md) — the deployment checklist.
 - [Architecture Decisions](adr/README.md) — the choices that shape the project.
+- [Memory MCP server](mcp.md) — stdio server (`milyonus mcp serve`) for verified memory.
 
 See the [README](https://github.com/ayazelrico/Milyonus-Agent-5.5) for install and
 quick start.

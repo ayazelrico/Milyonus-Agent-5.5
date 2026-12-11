@@ -1,8 +1,9 @@
-"""`milyonus mcp ...` — inspect configured MCP servers and their tools.
+"""`milyonus mcp ...` — external MCP servers, and this install's memory server.
 
-These commands answer "which external servers am I wired to, and what can they
-do?" without starting a full session. They read the same `config.mcp_servers`
-the agent uses, so what you see here is exactly what the model would be offered.
+`list`, `tools`, and `example` read the same `config.mcp_servers` the agent
+uses, so what you see there is what the model would be offered. `serve` starts
+the verified-memory MCP server on stdio (the same server as
+`python -m milyonus.mcp`).
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from rich.table import Table
 
 from milyonus.brand import GLYPH, PALETTE
 
-mcp_app = typer.Typer(help="Inspect external MCP servers.")
+mcp_app = typer.Typer(help="Inspect external MCP servers, or serve verified memory on stdio.")
 console = Console()
 
 
@@ -73,6 +74,30 @@ def mcp_tools(
             console.print(f"  [{PALETTE['blue_500']}]{t}[/]")
 
     asyncio.run(manager.close())
+
+
+@mcp_app.command("serve")
+def mcp_serve() -> None:
+    """Serve this install's verified memory over stdio.
+
+    Newline-delimited JSON-RPC on stdin and stdout, the same server as
+    `python -m milyonus.mcp`. Tools: search, why, pending, propose,
+    revoke_preview. The home is MILYONUS_HOME or ~/.milyonus. This command
+    loads that home's .env first; a variable already set in the environment
+    is left unchanged. Protocol messages are the only stdout.
+    """
+    import sys
+
+    from milyonus.config.env import load_env
+    from milyonus.config.loader import ConfigError
+    from milyonus.mcp.server import run_stdio
+
+    load_env()
+    try:
+        asyncio.run(run_stdio())
+    except ConfigError as exc:
+        print(str(exc), file=sys.stderr)
+        raise typer.Exit(code=1) from exc
 
 
 @mcp_app.command("example")

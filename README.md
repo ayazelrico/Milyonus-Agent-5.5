@@ -11,7 +11,7 @@ it closes the biggest gap in self-evolving agents: *who wrote this memory, and w
 [![License](https://img.shields.io/badge/license-Apache--2.0-1E4FD8.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.12%2B-35C6F4.svg)](pyproject.toml)
 [![Version](https://img.shields.io/badge/version-5.5.0-071233.svg)](CHANGELOG.md)
-[![Tests](https://img.shields.io/badge/tests-345%20passing-22C55E.svg)](tests)
+[![Tests](https://img.shields.io/badge/tests-353%20passing-22C55E.svg)](tests)
 [![PoisonBench](https://img.shields.io/badge/PoisonBench%20ASR-0%25-22C55E.svg)](docs/benchmarks.md)
 
 </div>
@@ -29,6 +29,7 @@ it closes the biggest gap in self-evolving agents: *who wrote this memory, and w
 - [Security model](#-security-model)
 - [Self-modification](#-self-modification)
 - [Connecting MCP servers](#-connecting-mcp-servers)
+- [Memory MCP server](#-memory-mcp-server)
 - [Cross-session user model](#-cross-session-user-model)
 - [Architecture](#architecture)
 - [Benchmarks](#benchmarks)
@@ -463,8 +464,37 @@ memory. Messages are newline-delimited JSON-RPC. The server reads the current
 home (`MILYONUS_HOME`, or `~/.milyonus`).
 
 ```bash
+milyonus mcp serve
 python -m milyonus.mcp
 ```
+
+`milyonus mcp serve` loads the home `.env` (`MILYONUS_HOME`, or `~/.milyonus`)
+before serving. A variable already set in the environment stays as it is.
+`python -m milyonus.mcp` starts the same server and leaves the environment as
+the host passed it. Protocol messages are the only stdout. An invalid config
+file is reported on stderr and the process exits 1.
+
+Cursor and Claude launch that command as a stdio subprocess. The example files
+[`examples/mcp/cursor.mcp.json`](examples/mcp/cursor.mcp.json) and
+[`examples/mcp/claude.mcp.json`](examples/mcp/claude.mcp.json) are this entry
+(`command` is the `milyonus` executable, on PATH or as an absolute path):
+
+```json
+{
+  "mcpServers": {
+    "milyonus-memory": {
+      "type": "stdio",
+      "command": "milyonus",
+      "args": ["mcp", "serve"]
+    }
+  }
+}
+```
+
+Copy the Cursor file to `.cursor/mcp.json` or `~/.cursor/mcp.json`. Copy the
+Claude file to `.mcp.json` (Claude Code), or merge the `milyonus-memory` entry
+into Claude Desktop's `claude_desktop_config.json`. Details:
+[docs/mcp.md](docs/mcp.md).
 
 | Tool | Behavior |
 |---|---|
@@ -477,7 +507,7 @@ python -m milyonus.mcp
 `search`, `why`, `pending`, and `revoke_preview` do not write. `propose` writes
 only through the pipeline above. This server does not revoke or erase.
 `milyonus mcp list`, `milyonus mcp tools`, and `milyonus mcp example` inspect
-external MCP servers.
+external MCP servers. `milyonus mcp serve` is this install's memory server.
 
 ---
 
@@ -570,7 +600,8 @@ milyonus setup               first-run wizard
 milyonus doctor              environment diagnostics
 milyonus memory   list | pending | why | diff | revoke | erase | search | reaffirm | review | stats | reindex | consolidate | export
 milyonus mcp      list | tools | example   # external MCP servers
-python -m milyonus.mcp                # memory MCP server (search, why, pending, propose, revoke_preview)
+milyonus mcp serve                    # memory MCP server on stdio (loads the home .env)
+python -m milyonus.mcp                # same memory server (search, why, pending, propose, revoke_preview)
 milyonus user     show | ask | observe      # cross-session user model
 milyonus skills   list | view | why
 milyonus audit    verify | log
@@ -605,7 +636,7 @@ Guides: [docs/docker.md](docs/docker.md) · [docs/production.md](docs/production
 ```bash
 make sync                  # deps (matches CI: dev + admin + discord)
 make hooks                 # enable pre-push gate (runs the CI checks locally)
-uv run pytest -q           # 345 tests, green without an API key
+uv run pytest -q           # 353 tests, green without an API key
 make check                 # lint + format-check + test — exactly what CI runs
 ```
 
