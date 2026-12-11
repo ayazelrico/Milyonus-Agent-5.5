@@ -7,6 +7,7 @@ command away.
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from pathlib import Path
@@ -30,6 +31,13 @@ _TIER_COLOR = {
     "T3": PALETTE["warn"],
     "T4": PALETTE["quarantine"],
 }
+
+
+def _parse_since(since: str) -> tuple[int, str] | None:
+    """Accept `24h` or `7d`. Anything else is a usage error, not a traceback."""
+    if len(since) < 2 or since[-1] not in "hd" or not since[:-1].isdigit():
+        return None
+    return int(since[:-1]), since[-1]
 
 
 def _age(ts: float) -> str:
@@ -64,9 +72,25 @@ def memory_export(
     if out is None:
         sys.stdout.write(text)
         return
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(text, encoding="utf-8")
+    out.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _write_private(out, text)
     console.print(f"[{PALETTE['ok']}]{GLYPH} wrote[/] {out}")
+
+
+def _write_private(path: Path, text: str) -> None:
+    """Write an export as mode 0o600 and do not follow a symlink at `path`."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags, 0o600)
+    except OSError as exc:
+        console.print(f"[{PALETTE['risk']}]could not write {path}: {exc}[/]")
+        raise typer.Exit(code=1) from exc
+    try:
+        os.write(fd, text.encode("utf-8"))
+    finally:
+        os.close(fd)
+    if not path.is_symlink():
+        path.chmod(0o600)
 
 
 @memory_app.command("list")
@@ -147,12 +171,15 @@ def memory_why(item_id: str) -> None:
 @memory_app.command("diff")
 def memory_diff(since: str = typer.Option("7d", help="e.g. 24h, 7d")) -> None:
     """What was learned/changed within the given window."""
+    parsed = _parse_since(since)
+    if parsed is None:
+        console.print(f"[{PALETTE['risk']}]since must look like 24h or 7d[/]")
+        raise typer.Exit(code=1)
+    value, unit = parsed
     store = MemoryStore()
-    unit = since[-1]
-    value = int(since[:-1])
-    seconds = value * {"h": 3600, "d": 86400}.get(unit, 86400)
+    seconds = value * {"h": 3600, "d": 86400}[unit]
     cutoff = time.time() - seconds
-    recent = [m for m in store.active() if m.created_at >= cutoff]
+    recent = [m for m in store.active(limit=None) if m.created_at >= cutoff]
     console.print(f"[bold]{GLYPH} {len(recent)} new memories in the last {since}[/]")
     for m in recent:
         console.print(f"  [{m.trust_tier}] {m.content}  [dim]{m.id}[/]")
@@ -229,7 +256,7 @@ def memory_search(query: str) -> None:
                 )
             return
     q = query.casefold()
-    hits = [m for m in store.active() if q in m.content.casefold()]
+    hits = [m for m in store.active(limit=None) if q in m.content.casefold()]
     if not hits:
         console.print("[dim]no matches[/]")
         raise typer.Exit()
@@ -384,11 +411,13 @@ def memory_review() -> None:
 
     demoted = [
         m
-        for m in store.by_state("pending")
+        for m in store.by_state("pending", limit=None)
         if m.reaffirm_count > 0 or m.last_reaffirmed_at is not None
     ]
-    due = [m for m in store.active() if m.review_at is not None and m.review_at <= now]
-    anomalous = [m for m in store.active() if m.reaffirm_count >= cfg.memory.reaffirm_anomaly_count]
+    due = [m for m in store.active(limit=None) if m.review_at is not None and m.review_at <= now]
+    anomalous = [
+        m for m in store.active(limit=None) if m.reaffirm_count >= cfg.memory.reaffirm_anomaly_count
+    ]
 
     if not (demoted or due or anomalous):
         console.print(f"[dim]{GLYPH} nothing needs review — the boundary is quiet.[/]")
@@ -419,8 +448,8 @@ def memory_stats() -> None:
 
     cfg = load_config()
     store = MemoryStore()
-    active = store.active()
-    pending = store.by_state("pending")
+    active = store.active(limit=None)
+    pending = store.by_state("pending", limit=None)
 
     tiers: dict[str, int] = {}
     sensitive = 0
@@ -431,7 +460,7 @@ def memory_stats() -> None:
 
     # Demotions and reaffirm-recoveries from the ledger → false-positive rate.
     demotions = recoveries = 0
-    for e in store.ledger_entries(limit=10000):
+    for e in store.ledger_chain():
         if e["action"] == "demote":
             demotions += 1
         elif e["action"] == "reaffirm":

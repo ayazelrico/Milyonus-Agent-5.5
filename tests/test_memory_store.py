@@ -1,5 +1,8 @@
 """Memory store: no-direct-write, ledger integrity, and cascade revocation."""
 
+import os
+import stat
+
 from milyonus.memory.model import Provenance
 from milyonus.memory.store import MemoryStore
 
@@ -70,6 +73,36 @@ def test_negative_memory(tmp_path):
     s = _store(tmp_path)
     s.add_negative("kötü fikir", reason="user rejected", source_uri=None)
     assert len(s.negatives()) == 1
+
+
+def test_state_db_is_owner_only_under_a_wide_umask(tmp_path):
+    old = os.umask(0)
+    try:
+        s = _store(tmp_path)
+        mode = stat.S_IMODE(s.path.stat().st_mode)
+        s.close()
+    finally:
+        os.umask(old)
+    assert mode == 0o600
+
+
+def test_pending_row_expires(tmp_path):
+    s = _store(tmp_path)
+    mid = s.insert_candidate("x", trust_tier="T3", provenance=_prov("third-party"))
+    s.set_expiry(mid, expires_at=1000.0)
+    assert s.expire_due(now=1000.0) == [mid]
+    assert s.get(mid).state == "expired"
+    assert s.verify_ledger() is True
+    s.close()
+
+
+def test_verify_ledger_rejects_non_json_detail(tmp_path):
+    s = _store(tmp_path)
+    s.insert_candidate("x", trust_tier="T1", provenance=_prov())
+    s._conn.execute("UPDATE memory_ledger SET detail=? WHERE seq=1", ("not-json",))
+    s._conn.commit()
+    assert s.verify_ledger() is False
+    s.close()
 
 
 def test_expiry(tmp_path):

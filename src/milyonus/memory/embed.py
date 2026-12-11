@@ -10,9 +10,10 @@ The embedding layer is deliberately pluggable and dependency-free by default:
   - OpenAIEmbedder (optional): calls an OpenAI-compatible `/embeddings` endpoint
     for true semantic vectors when a model + key are configured.
 
-Every embedder exposes a `signature` (e.g. "hashing-256", "openai-text-embedding-3-small")
-so the vector index never compares vectors produced by different embedders; a
-change of embedder simply requires `milyonus memory reindex`.
+Every embedder exposes a `signature` (e.g. "hashing-sha256-256",
+"openai-text-embedding-3-small") so the vector index never compares vectors
+produced by different embedders; a change of embedder simply requires
+`milyonus memory reindex`.
 
 Security note: embeddings only *index* text that is already in the store. They
 never create, promote, or elevate a memory — recall is strictly read-only and,
@@ -22,6 +23,7 @@ outrank a trusted one. The embedding layer cannot be a poison-amplification path
 
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 from typing import Protocol, runtime_checkable
@@ -52,18 +54,24 @@ class HashingEmbedder:
 
     Each token is hashed to a bucket (and a sign) and accumulated; the result is
     L2-normalized so cosine similarity is a plain dot product. Shared vocabulary
-    -> higher similarity, without any model or network call."""
+    -> higher similarity, without any model or network call.
+
+    The hash is SHA-256, not `hash()`. CPython salts `hash()` with
+    `PYTHONHASHSEED`, so vectors written in one process would not match a query
+    in the next. The signature includes `sha256` so older salted vectors are
+    not ranked against these. Run `milyonus memory reindex` after upgrading.
+    """
 
     def __init__(self, dim: int = 256) -> None:
         self.dim = dim
-        self.signature = f"hashing-{dim}"
+        self.signature = f"hashing-sha256-{dim}"
 
     def _hash(self, token: str) -> tuple[int, float]:
-        # Two independent hashes: one for the bucket, one for the sign, so
-        # collisions cancel on average (the signed feature-hashing trick).
-        h = hash((self.signature, token))
-        bucket = (h & 0x7FFFFFFF) % self.dim
-        sign = 1.0 if (h >> 31) & 1 else -1.0
+        # Two slices of one stable digest: bucket and sign. Collisions cancel
+        # on average (the signed feature-hashing trick) without a process-local seed.
+        digest = hashlib.sha256(f"{self.signature}\0{token}".encode()).digest()
+        bucket = int.from_bytes(digest[:4], "big") % self.dim
+        sign = 1.0 if digest[4] & 1 else -1.0
         return bucket, sign
 
     def embed(self, texts: list[str]) -> list[list[float]]:

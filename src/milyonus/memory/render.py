@@ -49,10 +49,12 @@ def build_snapshot(
     half is scoped to that user's memory (cross-session user model + multi-user
     isolation); agent notes stay global. Without it, behavior is unchanged."""
     config = config or MemoryConfig()
-    active = store.active()
+    # The character budget trims the prompt after trust sorting. The candidate
+    # set is every active row.
+    active = store.active(limit=None)
     agent_items = [m for m in active if not _is_user_profile(m)]
     if user_ref is not None:
-        user_items = [m for m in store.active_by_actor(user_ref) if _is_user_profile(m)]
+        user_items = [m for m in store.active_by_actor(user_ref, limit=None) if _is_user_profile(m)]
     else:
         user_items = [m for m in active if _is_user_profile(m)]
     return MemorySnapshot(

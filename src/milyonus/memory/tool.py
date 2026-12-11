@@ -61,7 +61,7 @@ def make_memory_tools(
                     f"[{r.item.trust_tier}] {r.item.content}  (~{r.score:.2f})" for r in recalls
                 )
         q = query.casefold()
-        hits = [m for m in pipeline.store.active() if q in m.content.casefold()]
+        hits = [m for m in pipeline.store.active(limit=None) if q in m.content.casefold()]
         if not hits:
             return "no matching memory"
         return "\n".join(f"[{m.trust_tier}] {m.content}" for m in hits[:20])

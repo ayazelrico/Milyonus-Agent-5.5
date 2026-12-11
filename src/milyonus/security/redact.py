@@ -42,7 +42,11 @@ def redact(text: str) -> str:
 
 def safe_env(base: dict[str, str], *, extra_allow: list[str] | None = None) -> dict[str, str]:
     """Filter an environment down to the allowlist + XDG_* + explicit extras.
-    Names that look secret are always stripped even if explicitly allowed."""
+
+    Names matching KEY/TOKEN/SECRET/PASSWORD/CREDENTIAL/AUTH are stripped unless
+    that exact name is in `extra_allow`. MCP `env_passthrough` is that list:
+    a server receives a key only when the config names it.
+    """
     allow = set(_ENV_ALLOWLIST)
     allow.update(extra_allow or [])
     out: dict[str, str] = {}

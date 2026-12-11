@@ -1,5 +1,7 @@
 """Sleep-time consolidation: pending processing, expiry, dedupe, contradiction."""
 
+import time
+
 import pytest
 
 from milyonus.memory.consolidate import consolidate
@@ -44,6 +46,25 @@ async def test_contradiction_flagged(tmp_path):
     p.store.mark_active(b, verdict="ok", confirmations=1)
     report = await consolidate(p, contradiction_threshold=0.6)
     assert len(report.contradictions) >= 1
+
+
+async def test_decay_reaches_past_the_display_cap(tmp_path):
+    """The oldest active row is the one a 200-row page would skip, and it decays."""
+    p = _pipe(tmp_path)
+    old = p.store.insert_candidate("ancient fact", trust_tier="T3", provenance=_prov())
+    p.store.mark_active(old, verdict="ok", confirmations=1)
+    for i in range(200):
+        mid = p.store.insert_candidate(f"fresh {i}", trust_tier="T1", provenance=_prov())
+        p.store.mark_active(mid, verdict="ok", confirmations=1)
+    p.store._conn.execute(
+        "UPDATE memory SET last_reaffirmed_at=? WHERE id=?",
+        (time.time() - 10 * 365 * 86400, old),
+    )
+    p.store._conn.commit()
+    report = await consolidate(p)
+    assert report.demoted >= 1
+    assert p.store.get(old).state == "pending"
+    assert p.store.verify_ledger() is True
 
 
 def _prov():

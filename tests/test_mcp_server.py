@@ -973,3 +973,22 @@ async def test_revoke_preview_empty_source_writes_nothing(tmp_path):
     body = _payload(out[2])
     assert body == {"source": "https://missing.example", "dry_run": True, "count": 0, "items": []}
     assert _snapshot(store) == before
+
+
+async def test_tool_failure_redacts_secret_shaped_text(tmp_path):
+    store = MemoryStore(tmp_path / "state.db")
+    secret = "sk-ant-abcdefghijklmnop1234"
+
+    class Boom:
+        enabled = True
+
+        def recall(self, *_args, **_kwargs):
+            raise RuntimeError(f"embedder failed with {secret}")
+
+    server = MemoryMCPServer(store, config=MemoryConfig(embedder="hashing"), semantic=Boom())
+    result = await server._tools_call({"name": "search", "arguments": {"query": "widgets"}})
+    text = result["content"][0]["text"]
+    assert result["isError"] is True
+    assert secret not in text
+    assert "[REDACTED]" in text
+    store.close()

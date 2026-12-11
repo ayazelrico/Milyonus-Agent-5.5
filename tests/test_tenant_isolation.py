@@ -83,6 +83,16 @@ def test_tenant_id_must_be_a_string(tmp_path):
             tenant_home(bad, root=tmp_path)  # type: ignore[arg-type]
 
 
+def test_tenant_container_symlink_is_rejected(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (tmp_path / "t").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(TenantPathError):
+        ensure_tenant_layout("acme", root=tmp_path)
+    assert not (outside / "acme").exists()
+    assert not (outside / "memory").exists()
+
+
 def test_tenant_home_rejects_symlink_that_leaves_the_container(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()

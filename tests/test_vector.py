@@ -44,6 +44,26 @@ def test_hashing_embedder_overlap_beats_disjoint():
     assert dot(q, close) > dot(q, far)
 
 
+def test_hashing_embedder_stable_across_hash_seeds():
+    """`hash()` follows PYTHONHASHSEED. Recall must not."""
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "from milyonus.memory.embed import HashingEmbedder\n"
+        "vec = HashingEmbedder(dim=32).embed(['istanbul'])[0]\n"
+        "print(','.join(f'{x:.8f}' for x in vec))\n"
+    )
+
+    def run(seed: str) -> str:
+        env = os.environ.copy()
+        env["PYTHONHASHSEED"] = seed
+        return subprocess.check_output([sys.executable, "-c", code], env=env, text=True)
+
+    assert run("1") == run("2")
+
+
 def test_build_embedder_modes():
     assert build_embedder(MemoryConfig(embedder="none")) is None
     assert isinstance(build_embedder(MemoryConfig(embedder="hashing")), HashingEmbedder)
@@ -67,6 +87,15 @@ def test_vector_index_upsert_search_persist(tmp_path):
     idx2 = VectorIndex(db)
     assert idx2.count(model="m") == 2
     idx2.close()
+
+
+def test_vector_search_skips_a_different_width(tmp_path):
+    idx = VectorIndex(tmp_path / "s.db")
+    idx.upsert("short", [1.0, 0.0], model="m")
+    idx.upsert("wide", [1.0, 0.0, 0.0], model="m")
+    hits = idx.search([1.0, 0.0, 0.0], model="m", k=5)
+    assert [h[0] for h in hits] == ["wide"]
+    idx.close()
 
 
 def test_vector_index_isolates_by_model(tmp_path):
@@ -132,6 +161,20 @@ def test_recall_excludes_demoted(tmp_path):
     assert sem.recall("widgets")  # recallable while active
     store.demote_to_quarantine(mid, reason="test")
     assert sem.recall("widgets") == []  # no longer active -> not recalled
+
+
+def test_recall_is_not_capped_at_the_display_limit(tmp_path):
+    """`active()` pages at 200 for the CLI. Recall has to see the older rows."""
+    store = MemoryStore(tmp_path / "state.db")
+    sem = SemanticMemory(store, config=CFG, embedder=HashingEmbedder(dim=512))
+    old = _active(store, "the user lives in zephyrquilting istanbul")
+    for i in range(200):
+        _active(store, f"unrelated weather note {i}")
+    sem.reindex()
+    hits = sem.recall("zephyrquilting")
+    assert any(h.item.id == old for h in hits)
+    sem.index.close()
+    store.close()
 
 
 def test_disabled_embedder_is_noop(tmp_path):

@@ -78,14 +78,16 @@ class SemanticMemory:
         number indexed. Used after switching embedders or on first enable."""
         if not self.enabled:
             return 0
-        items = self.store.active()
+        items = self.store.active(limit=None)
         if not items:
             return 0
         try:
             vectors = self.embedder.embed([m.content for m in items])
         except Exception:  # noqa: BLE001 - degrade cleanly
             return 0
-        for item, vec in zip(items, vectors, strict=False):
+        if len(vectors) != len(items):
+            return 0
+        for item, vec in zip(items, vectors, strict=True):
             self.index.upsert(item.id, vec, model=self.embedder.signature)
         return len(items)
 
@@ -103,7 +105,11 @@ class SemanticMemory:
             qvec = self.embedder.embed([query])[0]
         except Exception:  # noqa: BLE001 - degrade to lexical
             return []
-        items = self.store.active_by_actor(actor) if actor is not None else self.store.active()
+        items = (
+            self.store.active_by_actor(actor, limit=None)
+            if actor is not None
+            else self.store.active(limit=None)
+        )
         active = {m.id: m for m in items}
         # Over-fetch by cosine, then re-rank by cosine*trust and take top-k.
         hits = self.index.search(

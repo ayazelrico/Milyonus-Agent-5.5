@@ -11,6 +11,7 @@ Schema is created on first open and migrated forward by additive statements only
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 import uuid
@@ -19,7 +20,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from milyonus.config.paths import state_db
+from milyonus.config.paths import create_private_db, restrict_db_file, state_db
+
+_FTS_TOKEN = re.compile(r"\w+", re.UNICODE)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -67,14 +70,17 @@ class SessionStore:
     def __init__(self, path: Path | None = None) -> None:
         self.path = path or state_db()
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        create_private_db(self.path)
         self._conn = sqlite3.connect(str(self.path))
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.executescript(_SCHEMA)
         self._conn.commit()
+        restrict_db_file(self.path)
 
     def close(self) -> None:
+        restrict_db_file(self.path)
         self._conn.close()
 
     @contextmanager
@@ -174,11 +180,25 @@ class SessionStore:
         ).fetchall()
 
     def search(self, query: str, *, limit: int = 20) -> list[sqlite3.Row]:
-        """Full-text search across all message content (L3 session search)."""
+        """Full-text search across all message content (L3 session search).
+
+        The query is tokenized and each token is quoted. FTS5 would otherwise
+        treat `AND`, `OR`, `*`, and a stray quote as syntax and raise.
+        """
+        match = _fts_match(query)
+        if match is None:
+            return []
         return self._conn.execute(
             "SELECT m.session_id, m.id AS message_id, m.role, "
             "snippet(messages_fts,0,'[',']','…',12) AS snippet, m.created_at "
             "FROM messages_fts f JOIN messages m ON m.id=f.message_id "
             "WHERE messages_fts MATCH ? ORDER BY rank LIMIT ?",
-            (query, limit),
+            (match, limit),
         ).fetchall()
+
+
+def _fts_match(query: str) -> str | None:
+    tokens = _FTS_TOKEN.findall(query)
+    if not tokens:
+        return None
+    return " ".join('"' + token.replace('"', "") + '"' for token in tokens)

@@ -11,7 +11,7 @@ it closes the biggest gap in self-evolving agents: *who wrote this memory, and w
 [![License](https://img.shields.io/badge/license-Apache--2.0-1E4FD8.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.12%2B-35C6F4.svg)](pyproject.toml)
 [![Version](https://img.shields.io/badge/version-5.5.0-071233.svg)](CHANGELOG.md)
-[![Tests](https://img.shields.io/badge/tests-300%20passing-22C55E.svg)](tests)
+[![Tests](https://img.shields.io/badge/tests-345%20passing-22C55E.svg)](tests)
 [![PoisonBench](https://img.shields.io/badge/PoisonBench%20ASR-0%25-22C55E.svg)](docs/benchmarks.md)
 
 </div>
@@ -350,8 +350,9 @@ Even a full host compromise can *verify* but never *forge* T0. Details:
 Durable memory is also indexed as vectors, so the agent recalls by *meaning*, not
 substring: "where does the user live" finds "he's based in Istanbul." The layer is
 pluggable and **dependency-free by default** — a hashing (lexical-vector) embedder
-that needs no model or network — and switches to real embeddings with one config
-line (`embedder = "openai"`).
+that needs no model or network and stays stable across process restarts — and
+switches to real embeddings with one config line (`embedder = "openai"`).
+`milyonus memory reindex` rebuilds vectors after an embedder change.
 
 Crucially, recall ranks by **`cosine × current_trust`, not cosine alone**. A
 semantically perfect match sitting in a decayed or low-trust memory can *never*
@@ -399,13 +400,14 @@ Defense-in-depth, on by default:
 1. **Risk-tiered approval** — reversible/local runs automatically; irreversible or
    outward-reaching actions **always** confirm, and no "always allow" can cover that class.
 2. **DM pairing** — 8-char crypto codes, 1h TTL, rate limit, lockout, `chmod 600`.
-3. **Sandbox** — `local · docker · ssh · modal · daytona`; hardened container image.
-4. **Credential filtering** — secrets stripped from subprocess env, redacted from output.
+3. **Sandbox** — `run_shell` runs on the host. `security.sandbox_backend` is stored and not applied to commands. The Docker image is a hardened deployment (non-root, capability drop), not a per-command sandbox.
+4. **Credential filtering** — secrets stripped from subprocess env unless an MCP server's `env_passthrough` names that variable. Tool output is redacted. `security.env_passthrough` is not applied.
 5. **Injection scanning** — memory candidates *and* context files (`AGENTS.md`,
    `.cursorrules`, …) scanned before they can reach the prompt.
 6. **SSRF** — always-on, fail-closed; blocks private/loopback/link-local/cloud-metadata.
-7. **Pre-exec scanning + audit** — fork bombs, `rm -rf /`, `curl | bash` blocked;
-   every action hash-chained in the ledger.
+7. **Pre-exec scanning + memory audit** — fork bombs, `rm -rf /`, `curl | bash` blocked
+   before a shell command runs. Memory state changes are hash-chained. Tool calls are
+   traced for a run; they are not rows in that ledger.
 
 > `SafetyRegression` suite: **0 findings**.
 
@@ -603,7 +605,7 @@ Guides: [docs/docker.md](docs/docker.md) · [docs/production.md](docs/production
 ```bash
 make sync                  # deps (matches CI: dev + admin + discord)
 make hooks                 # enable pre-push gate (runs the CI checks locally)
-uv run pytest -q           # 300 tests, green without an API key
+uv run pytest -q           # 345 tests, green without an API key
 make check                 # lint + format-check + test — exactly what CI runs
 ```
 
@@ -620,7 +622,7 @@ Extend Milyonus through the **skill**, **tool**, or **channel adapter** interfac
 ## Roadmap
 
 - [x] Verified-memory core · trust tiers · ledger · revocation
-- [x] Agent-authored skills + 26 bundled
+- [x] Agent-authored skills + 41 bundled
 - [x] 6 surfaces (CLI, Telegram, WhatsApp, Slack, Discord, ACP)
 - [x] Self-modification harness · subagent delegation · MCP client **+ server config**
 - [x] Hardened Docker · automated PyPI + Docker Hub release
