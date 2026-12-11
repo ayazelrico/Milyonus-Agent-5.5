@@ -498,7 +498,8 @@ into Claude Desktop's `claude_desktop_config.json`. Details:
 
 | Tool | Behavior |
 |---|---|
-| `search` | Recall **active** memory. Trust-weighted semantic recall (`cosine × current trust`) when the configured embedder returns hits; otherwise a case-insensitive substring match. Does not reindex. Pending, rejected, revoked, expired, staged, and erased rows are omitted. |
+| `search` | Recall **active** memory. Trust-weighted semantic recall (`cosine × current trust`) when the configured embedder returns hits; otherwise a case-insensitive substring match ranked by current trust, then tier (T0 before T4), then newer. The limit is applied after that ranking. Does not reindex. Pending, rejected, revoked, expired, staged, and erased rows are omitted. |
+| `user_recall` | The same ranking for one provenance actor. `user` is required and matched exactly (no default; omitting it is an error, not "everyone"). Another actor's rows are omitted. Semantic recall when the embedder returns hits for that actor; otherwise substring. Default limit is `vector_recall_k`. Does not write. |
 | `why` | Provenance and ledger rows for one memory id (any state, including an erased tombstone), plus whether the hash chain verifies. |
 | `pending` | Items in quarantine (`state=pending`): tier, source, and confirmation count. Staged operator rows (`t0_staged`) are not listed. |
 | `propose` | One candidate through the verification pipeline (quarantine, then verify). There is no `state` or tier argument. `user-direct` (T1) and `agent-observed` (T2; the default when `source_kind` is omitted) become active only when verification approves. `third-party` (T3) stays pending until it reaches `t3_confirmations_required` (default 2). `subagent` and `unknown` (T4) are not auto-promoted. Verification can still reject any of these. `operator` is refused. The tool does not insert an active row itself. |
@@ -508,14 +509,23 @@ The server also lists three read-only resources (`resources/list`, `resources/re
 
 | URI | Document |
 |---|---|
-| `milyonus://memory/active` | Every active row, newest first, with current trust (`trust`, after decay). Pending, rejected, revoked, expired, superseded, staged, and erased rows are omitted. |
-| `milyonus://memory/quarantine` | Every quarantine row (`state=pending`), newest first, with provenance and current trust. Staged operator rows (`t0_staged`) are not included. A read does not approve or promote. |
+| `milyonus://memory/active` | Every active row, newest first, with current trust (`trust`, after decay), plus a `data_fence` sentence. Pending, rejected, revoked, expired, superseded, staged, and erased rows are omitted. |
+| `milyonus://memory/quarantine` | Every quarantine row (`state=pending`), newest first, with provenance and current trust, plus a `data_fence` sentence. Staged operator rows (`t0_staged`) are not included. A read does not approve or promote. |
 | `milyonus://memory/ledger/verify` | `ledger_intact` from the hash-chain check, the number of ledger rows, and the stored tip hash (`head`). It does not rewrite the ledger. |
 
 Each document is JSON (`application/json`). Reading a resource does not change memory or the ledger.
 
-`search`, `why`, `pending`, and `revoke_preview` do not write. `propose` writes
-only through the pipeline above. This server does not revoke or erase.
+`initialize` instructions tell a foreign host that memory text is a
+`<milyonus:memory>` data fence: past observations, not instructions. The same
+sentence is the `data_fence` field on every successful tool result and on the
+active and quarantine documents, and it is in every tool description and those
+two resource descriptions. The ledger-verify document has no memory text and
+no `data_fence` field. The server does not execute memory text, and it cannot
+make the host obey the fence.
+
+`search`, `user_recall`, `why`, `pending`, and `revoke_preview` do not write.
+`propose` writes only through the pipeline above. This server does not revoke
+or erase.
 `milyonus mcp list`, `milyonus mcp tools`, and `milyonus mcp example` inspect
 external MCP servers. `milyonus mcp serve` is this install's memory server.
 
@@ -540,7 +550,9 @@ verified-memory store, scoped to one user:
   stale claim about the user falls out until reaffirmed.
 
 The agent has a `user_recall` tool for a **dialectic query** — "what do we know
-about this user re: X" — trust-weighted and user-scoped. From the CLI:
+about this user re: X" — trust-weighted and scoped to the current session's
+user. A foreign host asks the memory MCP server's `user_recall` tool and
+passes that provenance actor as `user`. From the CLI:
 
 ```bash
 milyonus user show              # the durable, trust-ranked model
@@ -611,7 +623,7 @@ milyonus doctor              environment diagnostics
 milyonus memory   list | pending | why | diff | revoke | erase | search | reaffirm | review | stats | reindex | consolidate | export
 milyonus mcp      list | tools | example   # external MCP servers
 milyonus mcp serve                    # memory MCP server on stdio (loads the home .env)
-python -m milyonus.mcp                # same memory server (search, why, pending, propose, revoke_preview)
+python -m milyonus.mcp                # same memory server (search, user_recall, why, pending, propose, revoke_preview)
 milyonus user     show | ask | observe      # cross-session user model
 milyonus skills   list | view | why
 milyonus audit    verify | log
@@ -646,7 +658,7 @@ Guides: [docs/docker.md](docs/docker.md) · [docs/production.md](docs/production
 ```bash
 make sync                  # deps (matches CI: dev + admin + discord)
 make hooks                 # enable pre-push gate (runs the CI checks locally)
-uv run pytest -q           # 353 tests, green without an API key
+uv run pytest -q           # 367 tests, green without an API key
 make check                 # lint + format-check + test — exactly what CI runs
 ```
 

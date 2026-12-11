@@ -42,7 +42,7 @@ only, and ticks its box in the same pull request.
 ## Week 2 — protocol product + honesty
 
 - [x] Day 8 — MCP resources (active / quarantine / ledger verify).
-- [ ] Day 9 — Trust-weighted recall + `user_recall`; data-fence instructions for foreign hosts.
+- [x] Day 9 — Trust-weighted recall + `user_recall`; data-fence instructions for foreign hosts.
 - [ ] Day 10 — Streamable HTTP transport for the server.
 - [ ] Day 11 — MCP client: fix stdio framing + protocol version.
 - [ ] Day 12 — MCP client: HTTP/streamable transport.

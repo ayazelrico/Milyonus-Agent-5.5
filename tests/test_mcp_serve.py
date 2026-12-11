@@ -23,7 +23,7 @@ from milyonus.memory.store import MemoryStore
 _REPO = Path(__file__).resolve().parents[1]
 _EXAMPLES = _REPO / "examples" / "mcp"
 _EXAMPLE_NAMES = ("cursor.mcp.json", "claude.mcp.json")
-_TOOLS = ("search", "why", "pending", "propose", "revoke_preview")
+_TOOLS = ("search", "user_recall", "why", "pending", "propose", "revoke_preview")
 _SECRET = "sk-mcp-serve-must-not-print"
 
 
