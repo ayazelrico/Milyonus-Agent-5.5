@@ -6,6 +6,15 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
 ## [Unreleased]
 
 ### Fixed
+- The MCP stdio client frames one JSON-RPC object per line and reads a
+  message larger than the 64 KiB pipe default, up to 10 MiB. A blank line or
+  other non-JSON line on stdout is skipped. Two JSON values on one line, a
+  JSON value that is not an object, bytes that are not UTF-8, or a line that
+  exceeds the cap is an error. `initialize` offers `2025-11-25` and accepts
+  `2025-11-25`, `2025-06-18`, `2025-03-26`, or `2024-11-05`. Any other
+  `protocolVersion`, including a missing one and `2026-07-28`, closes the
+  server's stdin and does not send `notifications/initialized`. This client
+  does not speak `2026-07-28` (`server/discover`, no handshake).
 - The default hashing embedder used Python's salted `hash()`, so vectors written
   in one process did not match queries in the next. It now uses SHA-256. The
   signature is `hashing-sha256-<dim>`; older `hashing-<dim>` rows are left in

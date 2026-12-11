@@ -15,6 +15,7 @@ redacted output, RiskEngine-gated tools) — see MCPClient.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 
 from milyonus.config.schema import MCPServerConfig
@@ -53,6 +54,8 @@ class MCPManager:
             except Exception as exc:  # noqa: BLE001 - isolate a bad server
                 self.errors[cfg.name] = f"{type(exc).__name__}: {exc}"
                 _log.warning("MCP server %r failed to connect: %s", cfg.name, exc)
+                with contextlib.suppress(Exception):
+                    await client.close()
                 continue
             self._clients.append(client)
             self._tools.extend(tools)
@@ -75,8 +78,6 @@ class MCPManager:
         return n
 
     async def close(self) -> None:
-        import contextlib
-
         for client in self._clients:
             with contextlib.suppress(Exception):  # best-effort teardown
                 await client.close()

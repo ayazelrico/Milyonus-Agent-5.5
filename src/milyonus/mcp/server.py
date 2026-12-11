@@ -57,8 +57,9 @@ from milyonus.memory.trust import current_trust
 from milyonus.security.redact import redact
 from milyonus.version import __version__
 
-# Versions this server can answer. The in-repo client sends 2024-11-05.
-# A requested version in this set is echoed; anything else gets the client version.
+# Handshake revisions this server answers with the same version. Any other
+# requested version, including one newer than this tuple, is answered as
+# 2024-11-05. The in-repo client offers 2025-11-25 and accepts that answer.
 _PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
 _DEFAULT_PROTOCOL = "2024-11-05"
 
