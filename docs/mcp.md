@@ -30,6 +30,23 @@ server implements today:
 revoke tool and no erase tool. Tier rules for `propose` are in the Memory
 MCP server section of the [README](../README.md).
 
+## Resources
+
+`initialize` advertises `resources` with `subscribe` false and `listChanged`
+false. The documents are fixed. `resources/templates/list` returns no
+templates, and a `cursor` is rejected. `resources/list` returns names and
+URIs only; it does not include memory text.
+
+| URI | `resources/read` body |
+|---|---|
+| `milyonus://memory/active` | JSON `{"items": [...]}`. Every active row, newest first, the same fields as `why`'s item (including current `trust`). Other states are omitted. Not capped at the 200-row display page. |
+| `milyonus://memory/quarantine` | JSON `{"items": [...]}`. Every `state=pending` row, newest first, same item fields. `t0_staged` is not quarantine. A read does not approve or promote. Not capped at 200. |
+| `milyonus://memory/ledger/verify` | JSON `ledger_intact` (`MemoryStore.verify_ledger`), `entries` (ledger row count), and `head` (stored tip `entry_hash`, or `null` when the chain is empty). Does not rewrite the ledger. |
+
+An unknown URI, including a `file://` path, is JSON-RPC error `-32002` and is
+not opened. A missing `uri` is `-32602`. Each content block is
+`application/json`. A read does not change memory or the ledger.
+
 `milyonus mcp list`, `milyonus mcp tools`, and `milyonus mcp example` inspect
 external MCP servers from `config.toml`. They do not start this server.
 

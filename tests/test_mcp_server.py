@@ -1,9 +1,12 @@
-"""Memory MCP server: stdio JSON-RPC, search / why / pending / propose / revoke preview.
+"""Memory MCP server: stdio JSON-RPC, tools, and read-only resources.
 
 The server must recall only active memory, show quarantine without promoting
 it, and answer provenance from the ledger. `propose` may write only through
 the verification pipeline. `revoke_preview` must not mutate. Revoke and erase
 are not tools.
+
+Resources are three JSON documents: every active row, every pending row, and
+hash-chain verification. A read must not write, promote, or open other URIs.
 """
 
 from __future__ import annotations
@@ -90,6 +93,21 @@ def _payload(response: dict) -> dict:
     return json.loads(block["text"])
 
 
+_ACTIVE_URI = "milyonus://memory/active"
+_QUARANTINE_URI = "milyonus://memory/quarantine"
+_LEDGER_URI = "milyonus://memory/ledger/verify"
+
+
+def _resource_body(response: dict) -> tuple[str, dict]:
+    result = response["result"]
+    contents = result["contents"]
+    assert len(contents) == 1
+    block = contents[0]
+    assert block["mimeType"] == "application/json"
+    assert "blob" not in block
+    return block["uri"], json.loads(block["text"])
+
+
 def _snapshot(store: MemoryStore):
     items = [(m.id, m.state, m.content, m.trust_tier) for m in store.all_items()]
     ledger = [
@@ -111,12 +129,18 @@ async def test_initialize_echoes_supported_version(tmp_path):
     result = out[0]["result"]
     assert out[0]["id"] == 7
     assert result["protocolVersion"] == "2025-03-26"
-    assert result["capabilities"] == {"tools": {"listChanged": False}}
+    assert result["capabilities"] == {
+        "tools": {"listChanged": False},
+        "resources": {"subscribe": False, "listChanged": False},
+    }
     assert result["serverInfo"]["name"] == "milyonus-memory"
-    assert "resources" not in result["capabilities"]
     assert "never writes active memory directly" in result["instructions"]
     assert "does not change memory" in result["instructions"]
     assert "does not revoke or erase" in result["instructions"]
+    assert _ACTIVE_URI in result["instructions"]
+    assert _QUARANTINE_URI in result["instructions"]
+    assert _LEDGER_URI in result["instructions"]
+    assert "Reading a resource does not write" in result["instructions"]
 
 
 async def test_initialize_defaults_unknown_version(tmp_path):
@@ -165,7 +189,7 @@ async def test_unknown_method_and_parse_error(tmp_path):
     reader = asyncio.StreamReader()
     reader.feed_data(b"not-json\n")
     reader.feed_data(
-        (json.dumps({"jsonrpc": "2.0", "id": 3, "method": "resources/list"}) + "\n").encode()
+        (json.dumps({"jsonrpc": "2.0", "id": 3, "method": "prompts/list"}) + "\n").encode()
     )
     reader.feed_eof()
     written: list[dict] = []
@@ -466,6 +490,301 @@ async def test_pending_limit(tmp_path):
     assert len(_payload(out[0])["items"]) == 1
 
 
+# --- resources --------------------------------------------------------------
+
+
+async def test_resources_list_is_metadata_only(tmp_path):
+    server, store = _server(tmp_path)
+    marker = "active-fact-must-not-appear-in-the-list"
+    _active(store, marker)
+    before = _snapshot(store)
+    out = await _drive(
+        server,
+        [
+            _rpc("resources/list", rid=1),
+            _rpc("resources/list", {}, rid=2),
+            _rpc("resources/list", {"cursor": ""}, rid=3),
+            _rpc("resources/templates/list", rid=4),
+            _rpc("resources/list", {"cursor": "page-2"}, rid=5),
+            _rpc("resources/templates/list", {"cursor": "page-2"}, rid=6),
+            _rpc("resources/subscribe", {"uri": _ACTIVE_URI}, rid=7),
+        ],
+    )
+    listed = out[0]["result"]["resources"]
+    assert [resource["uri"] for resource in listed] == [
+        _ACTIVE_URI,
+        _QUARANTINE_URI,
+        _LEDGER_URI,
+    ]
+    assert [resource["name"] for resource in listed] == [
+        "active",
+        "quarantine",
+        "ledger verify",
+    ]
+    for resource in listed:
+        assert set(resource) == {"uri", "name", "description", "mimeType"}
+        assert resource["mimeType"] == "application/json"
+    assert marker not in json.dumps(out[0])
+    assert out[1]["result"] == out[0]["result"]
+    assert out[2]["result"] == out[0]["result"]
+    assert out[3]["result"] == {"resourceTemplates": []}
+    assert out[4]["error"]["code"] == -32602
+    assert out[5]["error"]["code"] == -32602
+    assert out[6]["error"]["code"] == -32601
+    assert _snapshot(store) == before
+    assert store.verify_ledger() is True
+
+
+async def test_resources_partition_active_and_quarantine(tmp_path, monkeypatch):
+    """Active and quarantine are disjoint, and reading them does not promote."""
+    server, store = _server(tmp_path)
+    kept = _active(store, "the user likes olives", uri="dm:ada")
+    decayed = _active(store, "alpha fact about widgets", tier="T3", kind="third-party")
+    half_life = half_life_seconds("T3", server.config)
+    assert half_life is not None
+    store._conn.execute(
+        "UPDATE memory SET last_reaffirmed_at=? WHERE id=?",
+        (time.time() - 2 * half_life, decayed),
+    )
+    store._conn.commit()
+    pending = store.insert_candidate(
+        "needs a second look",
+        trust_tier="T1",
+        provenance=_prov("user-direct", "dm:held"),
+    )
+    rejected = store.insert_candidate("olives rejected phrase", trust_tier="T1", provenance=_prov())
+    store.mark_rejected(rejected, reason="no")
+    revoked = _active(
+        store,
+        "olives revoked phrase",
+        uri="https://bad.example",
+        kind="third-party",
+        tier="T3",
+    )
+    store.revoke_by_source("https://bad.example")
+    staged = store.stage_t0("operator draft phrase", signature="sig", key_fingerprint="fp")
+    erased = _active(store, "olives erased phrase")
+    store.erase(erased)
+    expired = _active(store, "olives expired phrase")
+    store.set_expiry(expired, expires_at=1_000.0)
+    assert store.expire_due(now=2_000.0) == [expired]
+    superseded = _active(store, "olives superseded phrase")
+    store._conn.execute("UPDATE memory SET state='superseded' WHERE id=?", (superseded,))
+    store._conn.commit()
+
+    def _forbid(name: str):
+        def _no(*_args, **_kwargs):
+            raise AssertionError(f"resource read must not call {name}")
+
+        return _no
+
+    for method in (
+        "mark_active",
+        "insert_candidate",
+        "erase",
+        "revoke_by_source",
+        "_ledger_append",
+        "mark_rejected",
+    ):
+        monkeypatch.setattr(store, method, _forbid(method))
+    monkeypatch.setattr(server.pipeline, "propose", _forbid("propose"))
+    monkeypatch.setattr(server.pipeline, "process_one", _forbid("process_one"))
+    before = _snapshot(store)
+
+    out = await _drive(
+        server,
+        [
+            _rpc("resources/read", {"uri": _ACTIVE_URI}, rid=1),
+            _rpc("resources/read", {"uri": f"  {_QUARANTINE_URI}  "}, rid=2),
+            _rpc("tools/call", {"name": "why", "arguments": {"id": kept}}, rid=3),
+        ],
+    )
+    active_uri, active = _resource_body(out[0])
+    quarantine_uri, quarantine = _resource_body(out[1])
+    assert active_uri == _ACTIVE_URI
+    assert quarantine_uri == _QUARANTINE_URI
+    assert {item["id"] for item in active["items"]} == {decayed, kept}
+    assert {item["state"] for item in active["items"]} == {"active"}
+    kept_row = next(item for item in active["items"] if item["id"] == kept)
+    why_item = _payload(out[2])["item"]
+    assert {key: value for key, value in kept_row.items() if key != "trust"} == {
+        key: value for key, value in why_item.items() if key != "trust"
+    }
+    assert kept_row["trust"] == pytest.approx(why_item["trust"])
+    assert kept_row["provenance"]["source_uri"] == "dm:ada"
+    decayed_row = next(item for item in active["items"] if item["id"] == decayed)
+    assert decayed_row["trust"] == pytest.approx(0.25, rel=0.02)
+    assert [item["id"] for item in quarantine["items"]] == [pending]
+    assert quarantine["items"][0]["state"] == "pending"
+    assert quarantine["items"][0]["trust_tier"] == "T1"
+    assert quarantine["items"][0]["content"] == "needs a second look"
+    leaked = {rejected, revoked, staged, erased, expired, superseded}
+    listed = {item["id"] for item in active["items"]} | {item["id"] for item in quarantine["items"]}
+    assert leaked.isdisjoint(listed)
+    raw = json.dumps([active, quarantine])
+    for phrase in (
+        "olives rejected phrase",
+        "olives revoked phrase",
+        "operator draft phrase",
+        "olives erased phrase",
+        "olives expired phrase",
+        "olives superseded phrase",
+    ):
+        assert phrase not in raw
+    assert store.get(pending).state == "pending"
+    assert _snapshot(store) == before
+
+
+async def test_resources_are_newest_first(tmp_path):
+    server, store = _server(tmp_path)
+    older = _active(store, "older olive")
+    newer = _active(store, "newer olive")
+    older_pending = store.insert_candidate(
+        "older pending", trust_tier="T4", provenance=_prov("unknown")
+    )
+    newer_pending = store.insert_candidate(
+        "newer pending", trust_tier="T4", provenance=_prov("unknown")
+    )
+    store._conn.executemany(
+        "UPDATE memory SET created_at=? WHERE id=?",
+        ((1_000.0, older), (2_000.0, newer), (1_000.0, older_pending), (2_000.0, newer_pending)),
+    )
+    store._conn.commit()
+    out = await _drive(
+        server,
+        [
+            _rpc("resources/read", {"uri": _ACTIVE_URI}, rid=1),
+            _rpc("resources/read", {"uri": _QUARANTINE_URI}, rid=2),
+        ],
+    )
+    _, active = _resource_body(out[0])
+    _, quarantine = _resource_body(out[1])
+    assert [item["id"] for item in active["items"]] == [newer, older]
+    assert [item["id"] for item in quarantine["items"]] == [newer_pending, older_pending]
+
+
+async def test_resources_are_not_capped_at_the_display_page(tmp_path):
+    server, store = _server(tmp_path)
+    active_ids = {_active(store, f"active fact {i}") for i in range(201)}
+    pending_ids = {
+        store.insert_candidate(f"pending fact {i}", trust_tier="T4", provenance=_prov("unknown"))
+        for i in range(201)
+    }
+    out = await _drive(
+        server,
+        [
+            _rpc("resources/read", {"uri": _ACTIVE_URI}, rid=1),
+            _rpc("resources/read", {"uri": _QUARANTINE_URI}, rid=2),
+        ],
+    )
+    _, active = _resource_body(out[0])
+    _, quarantine = _resource_body(out[1])
+    assert {item["id"] for item in active["items"]} == active_ids
+    assert {item["id"] for item in quarantine["items"]} == pending_ids
+
+
+async def test_resources_on_an_empty_store(tmp_path):
+    server, store = _server(tmp_path)
+    before = _snapshot(store)
+    out = await _drive(
+        server,
+        [
+            _rpc("resources/read", {"uri": _ACTIVE_URI}, rid=1),
+            _rpc("resources/read", {"uri": _QUARANTINE_URI}, rid=2),
+            _rpc("resources/read", {"uri": _LEDGER_URI}, rid=3),
+        ],
+    )
+    _, active = _resource_body(out[0])
+    _, quarantine = _resource_body(out[1])
+    _, ledger = _resource_body(out[2])
+    assert active == {"items": []}
+    assert quarantine == {"items": []}
+    assert ledger == {"ledger_intact": True, "entries": 0, "head": None}
+    assert _snapshot(store) == before
+
+
+async def test_ledger_verify_resource_reports_and_does_not_repair(tmp_path):
+    server, store = _server(tmp_path)
+    mid = _active(store, "tamper me")
+    chain = store.ledger_chain()
+    tip = chain[-1]["entry_hash"]
+    count = len(chain)
+    out = await _drive(server, [_rpc("resources/read", {"uri": _LEDGER_URI}, rid=1)])
+    _, intact = _resource_body(out[0])
+    assert intact == {"ledger_intact": True, "entries": count, "head": tip}
+
+    store._conn.execute("UPDATE memory_ledger SET detail='{\"evil\":1}' WHERE action='ingest'")
+    store._conn.commit()
+    broken_tip = store.ledger_chain()[-1]["entry_hash"]
+    out = await _drive(
+        server,
+        [
+            _rpc("resources/read", {"uri": _LEDGER_URI}, rid=2),
+            _rpc("resources/read", {"uri": _LEDGER_URI}, rid=3),
+        ],
+    )
+    _, first = _resource_body(out[0])
+    _, second = _resource_body(out[1])
+    assert first == {
+        "ledger_intact": False,
+        "entries": count,
+        "head": broken_tip,
+    }
+    assert second == first
+    assert len(store.ledger_chain()) == count
+    assert store.verify_ledger() is False
+    assert store.get(mid).content == "tamper me"
+
+
+async def test_resource_read_rejects_unknown_and_file_uris(tmp_path):
+    server, store = _server(tmp_path)
+    _active(store, "kept")
+    secret = "sk-ant-filesystem-must-not-leak"
+    path = tmp_path / "secret.txt"
+    path.write_text(secret, encoding="utf-8")
+    before = _snapshot(store)
+    out = await _drive(
+        server,
+        [
+            _rpc("resources/read", {"uri": path.as_uri()}, rid=1),
+            _rpc("resources/read", {"uri": str(path)}, rid=2),
+            _rpc("resources/read", {"uri": _ACTIVE_URI + "?state=pending"}, rid=3),
+            _rpc("resources/read", {"uri": "milyonus://memory/ledger"}, rid=4),
+            _rpc("resources/read", rid=5),
+            {"jsonrpc": "2.0", "id": 6, "method": "resources/read", "params": ["nope"]},
+            _rpc("resources/read", {"uri": "  "}, rid=7),
+            _rpc("resources/read", {"uri": 1}, rid=8),
+            {"jsonrpc": "2.0", "id": 9, "method": "resources/list", "params": []},
+        ],
+    )
+    assert [msg["error"]["code"] for msg in out] == [-32002] * 4 + [-32602] * 5
+    assert secret not in json.dumps(out)
+    assert path.read_text(encoding="utf-8") == secret
+    assert _snapshot(store) == before
+
+
+async def test_resource_read_redacts_internal_errors(tmp_path, monkeypatch):
+    server, store = _server(tmp_path)
+    secret = "sk-ant-abcdefghijklmnop1234"
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError(f"store failed with {secret}")
+
+    monkeypatch.setattr(store, "by_state", _boom)
+    out = await _drive(
+        server,
+        [
+            _rpc("resources/list", rid=1),
+            _rpc("resources/read", {"uri": _ACTIVE_URI}, rid=2),
+        ],
+    )
+    assert "resources" in out[0]["result"]
+    assert secret not in json.dumps(out[0])
+    assert out[1]["error"]["code"] == -32603
+    assert secret not in out[1]["error"]["message"]
+    assert "[REDACTED]" in out[1]["error"]["message"]
+
+
 # --- stdio ------------------------------------------------------------------
 
 
@@ -521,6 +840,10 @@ def test_stdio_roundtrip(tmp_path):
         assert init is not None
         assert init["result"]["protocolVersion"] == "2024-11-05"
         assert init["result"]["serverInfo"]["name"] == "milyonus-memory"
+        assert init["result"]["capabilities"]["resources"] == {
+            "subscribe": False,
+            "listChanged": False,
+        }
         send({"jsonrpc": "2.0", "method": "notifications/initialized"}, expect=False)
         listed = send(_rpc("tools/list", {}, rid=2))
         assert listed is not None
@@ -584,7 +907,37 @@ def test_stdio_roundtrip(tmp_path):
         assert proposed_body["trust_tier"] == "T4"
         proposed_id = proposed_body["id"]
 
-        ping = send(_rpc("ping", {}, rid=8))
+        resources = send(_rpc("resources/list", {}, rid=8))
+        assert resources is not None
+        assert [item["uri"] for item in resources["result"]["resources"]] == [
+            "milyonus://memory/active",
+            "milyonus://memory/quarantine",
+            "milyonus://memory/ledger/verify",
+        ]
+        active_doc = send(_rpc("resources/read", {"uri": "milyonus://memory/active"}, rid=9))
+        assert active_doc is not None
+        active_body = json.loads(active_doc["result"]["contents"][0]["text"])
+        assert [item["id"] for item in active_body["items"]] == [active]
+        assert active_body["items"][0]["state"] == "active"
+
+        quarantine_doc = send(
+            _rpc("resources/read", {"uri": "milyonus://memory/quarantine"}, rid=10)
+        )
+        assert quarantine_doc is not None
+        quarantine_body = json.loads(quarantine_doc["result"]["contents"][0]["text"])
+        assert {item["id"] for item in quarantine_body["items"]} == {pending, proposed_id}
+        assert {item["state"] for item in quarantine_body["items"]} == {"pending"}
+
+        ledger_doc = send(
+            _rpc("resources/read", {"uri": "milyonus://memory/ledger/verify"}, rid=11)
+        )
+        assert ledger_doc is not None
+        ledger_body = json.loads(ledger_doc["result"]["contents"][0]["text"])
+        assert ledger_body["ledger_intact"] is True
+        assert ledger_body["entries"] == ledger_before + 1
+        assert isinstance(ledger_body["head"], str) and ledger_body["head"]
+
+        ping = send(_rpc("ping", {}, rid=12))
         assert ping is not None
         assert ping["result"] == {}
     finally:

@@ -504,6 +504,16 @@ into Claude Desktop's `claude_desktop_config.json`. Details:
 | `propose` | One candidate through the verification pipeline (quarantine, then verify). There is no `state` or tier argument. `user-direct` (T1) and `agent-observed` (T2; the default when `source_kind` is omitted) become active only when verification approves. `third-party` (T3) stays pending until it reaches `t3_confirmations_required` (default 2). `subagent` and `unknown` (T4) are not auto-promoted. Verification can still reject any of these. `operator` is refused. The tool does not insert an active row itself. |
 | `revoke_preview` | Dry-run of cascade revoke for a source URI. Lists active and pending rows with that `source_uri`, plus active and pending rows derived from them. Does not change memory or the ledger. |
 
+The server also lists three read-only resources (`resources/list`, `resources/read`). `resources/templates/list` is empty. It does not subscribe to resource changes.
+
+| URI | Document |
+|---|---|
+| `milyonus://memory/active` | Every active row, newest first, with current trust (`trust`, after decay). Pending, rejected, revoked, expired, superseded, staged, and erased rows are omitted. |
+| `milyonus://memory/quarantine` | Every quarantine row (`state=pending`), newest first, with provenance and current trust. Staged operator rows (`t0_staged`) are not included. A read does not approve or promote. |
+| `milyonus://memory/ledger/verify` | `ledger_intact` from the hash-chain check, the number of ledger rows, and the stored tip hash (`head`). It does not rewrite the ledger. |
+
+Each document is JSON (`application/json`). Reading a resource does not change memory or the ledger.
+
 `search`, `why`, `pending`, and `revoke_preview` do not write. `propose` writes
 only through the pipeline above. This server does not revoke or erase.
 `milyonus mcp list`, `milyonus mcp tools`, and `milyonus mcp example` inspect
