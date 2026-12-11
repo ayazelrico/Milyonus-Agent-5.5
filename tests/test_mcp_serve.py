@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import select
 import subprocess
 import sys
@@ -101,24 +102,33 @@ def test_example_configs_are_stdio_serve():
         assert f"examples/mcp/{name}" in doc
 
 
+def _plain(text: str) -> str:
+    """Drop ANSI color codes. GitHub Actions forces a color terminal, and Rich
+    then styles each dash of ``--http`` separately, so the raw string is split.
+    """
+    return re.sub(r"\x1b\[[0-9;]*m", "", text)
+
+
 def test_mcp_help_lists_serve_and_external_commands():
     listed = CliRunner().invoke(app, ["mcp", "--help"])
     assert listed.exit_code == 0, listed.output
     for name in ("list", "tools", "example", "serve"):
-        assert name in listed.stdout
+        assert name in _plain(listed.stdout)
     serve = CliRunner().invoke(app, ["mcp", "serve", "--help"])
     assert serve.exit_code == 0, serve.output
-    text = serve.stdout.casefold()
+    text = _plain(serve.stdout).casefold()
     assert "stdio" in text
-    assert "http" not in text
+    assert "--http" in text
+    assert "127.0.0.1" in text
+    assert "token" in text
     for tool in _TOOLS:
-        assert tool in serve.stdout
+        assert tool in text
     for uri in (
         "milyonus://memory/active",
         "milyonus://memory/quarantine",
         "milyonus://memory/ledger/verify",
     ):
-        assert uri in serve.stdout
+        assert uri in text
 
 
 def test_console_script_serve_help():
@@ -133,8 +143,10 @@ def test_console_script_serve_help():
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
-    assert "stdio" in proc.stdout.casefold()
-    assert "search" in proc.stdout
+    plain = _plain(proc.stdout).casefold()
+    assert "stdio" in plain
+    assert "--http" in plain
+    assert "search" in plain
 
 
 def test_serve_loads_home_env_without_overriding(tmp_path, monkeypatch):
