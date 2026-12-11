@@ -432,8 +432,12 @@ milyonus selfmod rollback [--to <tag>]
 
 ## ✦ Connecting MCP servers
 
-Milyonus is an **MCP client**: declare any Model Context Protocol server in
+Milyonus is an **MCP client** for stdio servers: declare one in
 `config.toml` and its tools appear to the agent, namespaced `mcp_<name>_<tool>`.
+Each message is one JSON-RPC object on its own line. The client offers
+protocol version `2025-11-25` and keeps the session when the server answers
+with that version or with `2025-06-18`, `2025-03-26`, or `2024-11-05`. Any
+other answer, including `2026-07-28`, disconnects.
 
 ```toml
 [[mcp_servers]]
