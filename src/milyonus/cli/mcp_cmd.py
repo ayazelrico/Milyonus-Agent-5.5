@@ -3,7 +3,7 @@
 `list`, `tools`, and `example` read the same `config.mcp_servers` the agent
 uses, so what you see there is what the model would be offered. `serve` starts
 the verified-memory MCP server on stdio (the same server as
-`python -m milyonus.mcp`).
+`python -m milyonus.mcp`). `serve --http` is Streamable HTTP on loopback.
 """
 
 from __future__ import annotations
@@ -16,7 +16,9 @@ from rich.table import Table
 
 from milyonus.brand import GLYPH, PALETTE
 
-mcp_app = typer.Typer(help="Inspect external MCP servers, or serve verified memory on stdio.")
+mcp_app = typer.Typer(
+    help="Inspect external MCP servers, or serve verified memory (stdio, or loopback HTTP)."
+)
 console = Console()
 
 
@@ -77,28 +79,79 @@ def mcp_tools(
 
 
 @mcp_app.command("serve")
-def mcp_serve() -> None:
-    """Serve this install's verified memory over stdio.
+def mcp_serve(
+    http: bool = typer.Option(
+        False,
+        "--http",
+        help=(
+            "Streamable HTTP on loopback instead of stdio. "
+            "Listens on 127.0.0.1. Refuses 0.0.0.0 and any other non-loopback host."
+        ),
+    ),
+    host: str | None = typer.Option(
+        None,
+        "--host",
+        help="Loopback bind address for --http. Default 127.0.0.1.",
+    ),
+    port: int | None = typer.Option(
+        None,
+        "--port",
+        help="TCP port for --http. Default 8765.",
+    ),
+    token: str | None = typer.Option(
+        None,
+        "--token",
+        help=(
+            "Bearer token for --http, or set MILYONUS_MCP_TOKEN. "
+            "At least 16 characters. The value is not printed."
+        ),
+    ),
+) -> None:
+    """Serve this install's verified memory.
 
-    Newline-delimited JSON-RPC on stdin and stdout, the same server as
-    `python -m milyonus.mcp`. Tools: search, user_recall, why, pending,
+    The default is stdio: newline-delimited JSON-RPC on stdin and stdout, the
+    same server as `python -m milyonus.mcp`. `--http` is Streamable HTTP at
+    ``POST /mcp`` on 127.0.0.1. Tools: search, user_recall, why, pending,
     propose, revoke_preview. Read-only resources: milyonus://memory/active,
     milyonus://memory/quarantine, milyonus://memory/ledger/verify.
     The home is MILYONUS_HOME or ~/.milyonus. This command loads that home's
     .env first; a variable already set in the environment is left unchanged.
-    Protocol messages are the only stdout.
+    Protocol messages are the only stdout for stdio. HTTP writes the listen
+    URL to stderr and does not print the bearer token.
     """
+    import os
     import sys
 
     from milyonus.config.env import load_env
     from milyonus.config.loader import ConfigError
-    from milyonus.mcp.server import run_stdio
 
     load_env()
+    if not http:
+        if host is not None or port is not None or token is not None:
+            print("--host, --port, and --token require --http", file=sys.stderr)
+            raise typer.Exit(code=2)
+        from milyonus.mcp.server import run_stdio
+
+        try:
+            asyncio.run(run_stdio())
+        except ConfigError as exc:
+            print(str(exc), file=sys.stderr)
+            raise typer.Exit(code=1) from exc
+        return
+
+    from milyonus.mcp.http_server import TOKEN_ENV, HttpBindError, HttpTokenError, run_http
+
+    chosen = token if token is not None else os.environ.get(TOKEN_ENV)
     try:
-        asyncio.run(run_stdio())
+        run_http(token=chosen, host=host, port=port)
     except ConfigError as exc:
         print(str(exc), file=sys.stderr)
+        raise typer.Exit(code=1) from exc
+    except (HttpBindError, HttpTokenError) as exc:
+        print(str(exc), file=sys.stderr)
+        raise typer.Exit(code=1) from exc
+    except OSError as exc:
+        print(f"MCP HTTP failed to listen: {exc.strerror or exc}", file=sys.stderr)
         raise typer.Exit(code=1) from exc
 
 

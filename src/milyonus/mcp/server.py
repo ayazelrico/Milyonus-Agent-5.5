@@ -35,6 +35,9 @@ sentence is repeated on tool results and on the active and quarantine
 documents. This server does not execute that text.
 
 There is no revoke tool and no erase tool.
+
+Streamable HTTP is a separate transport (`milyonus.mcp.http_server`). It calls
+`handle_message` and does not write protocol bytes to stdout.
 """
 
 from __future__ import annotations
@@ -397,9 +400,18 @@ class MemoryMCPServer:
             except ValueError:
                 await self._write(_error(None, -32700, "parse error"))
                 continue
-            response = await self._dispatch(msg)
+            response = await self.handle_message(msg)
             if response is not None:
                 await self._write(response)
+
+    async def handle_message(self, msg: Any) -> dict | None:
+        """Dispatch one JSON-RPC message.
+
+        Returns a response object, or None for a notification. The stdio loop
+        and the Streamable HTTP transport both use this. It does not touch the
+        stdio writer.
+        """
+        return await self._dispatch(msg)
 
     async def _write(self, obj: dict) -> None:
         assert self._writer is not None

@@ -8,7 +8,8 @@ The home is `MILYONUS_HOME` when that variable is set, and `~/.milyonus`
 otherwise. `milyonus mcp serve` loads `<home>/.env` into the process
 environment before it listens. A variable that is already set stays as it is.
 `python -m milyonus.mcp` starts the same server and leaves the environment
-as the host passed it.
+as the host passed it. `--http` on either entry is Streamable HTTP on
+loopback, described below. Stdio stays the default.
 
 Protocol messages are the only bytes written to stdout. An invalid config
 file (TOML syntax or schema) is reported on stderr, and the process exits 1.
@@ -104,3 +105,51 @@ command then loads `<that home>/.env`:
 Leave API keys out of a committed config. Put them in the home `.env`, or in
 the host's `env` object on a machine-local config. A key that is already in
 the process environment wins over the file.
+
+## Streamable HTTP
+
+`milyonus mcp serve --http` and `python -m milyonus.mcp --http` serve the same
+JSON-RPC methods on one endpoint, `POST /mcp`. This is the streamable HTTP
+transport from protocol versions `2025-03-26` and `2025-06-18`. It is not the
+older HTTP+SSE transport (`2024-11-05`).
+
+The process listens on `127.0.0.1` port `8765` unless `--port` is set. `--host`
+may be `localhost`, `::1`, or another loopback address. Any other address,
+including `0.0.0.0`, exits 1 before the socket is opened. The bound address is
+checked again after `listen`. One request is handled at a time.
+
+A bearer token is required. Pass `--token`, or set `MILYONUS_MCP_TOKEN`. The
+token is at least 16 printable ASCII characters and contains no whitespace.
+It is not printed. `milyonus mcp serve` still loads the home `.env` first, so
+the token can live there; a variable already set in the environment wins.
+`python -m milyonus.mcp` does not load that file. Clients send
+`Authorization: Bearer <token>`. A missing or wrong token is HTTP 401 and the
+message is not dispatched. The token is not accepted from the query string.
+
+`Host` must be a loopback host on the listening port, or the response is 421.
+An `Origin` header, when the client sends one, must be an `http` origin whose
+host is loopback (`localhost`, `127.0.0.0/8`, or `::1`), any port. Anything
+else is 403. The rejected origin is not copied into the response. A missing
+`Origin` is accepted, which is how a non-browser client connects.
+`Access-Control-Allow-Origin` is that canonical loopback origin, never `*`.
+`OPTIONS` from an allowed loopback origin answers a preflight without the
+bearer token. There is no TLS listener.
+
+A POST body is one JSON object, `Content-Type: application/json`, at most 1
+MiB. `Transfer-Encoding` is rejected. A JSON-RPC request is answered as
+`application/json`. If the client accepts only `text/event-stream`, the same
+object is one SSE event (`event: message`) and the connection closes. The
+server does not send a second event, does not assign an SSE `id`, and does
+not replay `Last-Event-ID`. A notification is dispatched and answered `202`
+with an empty body. A client JSON-RPC response is `202` and is not dispatched.
+A batch (a JSON array) is 400.
+
+`GET` and `DELETE` are 405 with `Allow: POST`. The server does not open a
+server-push SSE stream, does not issue `Mcp-Session-Id`, and does not keep
+sessions. A missing `MCP-Protocol-Version` header is treated as `2025-03-26`.
+`2025-03-26` and `2025-06-18` are accepted. Any other value, including
+`2024-11-05`, is 400.
+
+The listen URL is written to stderr. Protocol bytes are not written to
+stdout. The tools, resources, and data fence are the ones documented above.
+The example Cursor and Claude files stay stdio.

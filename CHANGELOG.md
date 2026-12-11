@@ -31,6 +31,16 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
   `<data>/t` is rejected, so tenant homes cannot be redirected as a group.
 
 ### Added
+- Streamable HTTP for the verified-memory MCP server. `milyonus mcp serve
+  --http` and `python -m milyonus.mcp --http` listen on `127.0.0.1` port
+  `8765` (`--port` overrides the port; `--host` may be another loopback
+  address). The endpoint is `POST /mcp`, one JSON-RPC message per request.
+  The response is `application/json`, or a single `text/event-stream` event
+  when the client accepts only SSE. `GET` and `DELETE` return 405: there is
+  no server-push stream, no `Mcp-Session-Id`, and no `Last-Event-ID` replay.
+  A missing `MCP-Protocol-Version` is treated as `2025-03-26`. `2025-03-26`
+  and `2025-06-18` are accepted. Stdio remains the default. The Cursor and
+  Claude examples are still stdio.
 - MCP `user_recall` recalls one provenance actor. `user` is required, matched
   exactly, and does not default to every actor or to `local`. Hits are that
   actor's active rows only. Semantic hits are cosine × current trust when the
@@ -102,6 +112,16 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
   include `.env` values, API keys, or operator private material.
 
 ### Security
+- The MCP HTTP transport refuses a non-loopback bind (including `0.0.0.0`)
+  before `listen`, and checks the bound socket. `Host` must be loopback on
+  that port (421 otherwise). An `Origin` header, when present, must be an
+  `http` loopback origin (403 otherwise). A rejected origin is not reflected.
+  `Access-Control-Allow-Origin` is never `*`. A bearer token (`--token` or
+  `MILYONUS_MCP_TOKEN`, at least 16 printable ASCII characters, no whitespace)
+  is required. Missing or wrong tokens are 401 and are not dispatched. The
+  token is not taken from the query string, not printed, and not written
+  into error responses. Bodies over 1 MiB and `Transfer-Encoding` are
+  rejected. Requests are handled one at a time.
 - MCP substring recall ranks before it applies the limit, so a newer
   lower-trust row cannot take the only slot from a higher-trust match. When
   current trust ties, a newer lower tier does not outrank an older higher

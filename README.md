@@ -474,6 +474,12 @@ before serving. A variable already set in the environment stays as it is.
 the host passed it. Protocol messages are the only stdout. An invalid config
 file is reported on stderr and the process exits 1.
 
+`milyonus mcp serve --http` (and `python -m milyonus.mcp --http`) is the same
+server over Streamable HTTP: `POST /mcp` on `127.0.0.1` port `8765`. It refuses
+any non-loopback bind. A bearer token (`--token` or `MILYONUS_MCP_TOKEN`, at
+least 16 characters) is required and is not printed. `GET` is 405 — there is
+no server-push event stream and no session id. Details: [docs/mcp.md](docs/mcp.md).
+
 Cursor and Claude launch that command as a stdio subprocess. The example files
 [`examples/mcp/cursor.mcp.json`](examples/mcp/cursor.mcp.json) and
 [`examples/mcp/claude.mcp.json`](examples/mcp/claude.mcp.json) are this entry
@@ -623,6 +629,7 @@ milyonus doctor              environment diagnostics
 milyonus memory   list | pending | why | diff | revoke | erase | search | reaffirm | review | stats | reindex | consolidate | export
 milyonus mcp      list | tools | example   # external MCP servers
 milyonus mcp serve                    # memory MCP server on stdio (loads the home .env)
+milyonus mcp serve --http             # same server, Streamable HTTP on 127.0.0.1
 python -m milyonus.mcp                # same memory server (search, user_recall, why, pending, propose, revoke_preview)
 milyonus user     show | ask | observe      # cross-session user model
 milyonus skills   list | view | why

@@ -110,7 +110,9 @@ def test_mcp_help_lists_serve_and_external_commands():
     assert serve.exit_code == 0, serve.output
     text = serve.stdout.casefold()
     assert "stdio" in text
-    assert "http" not in text
+    assert "--http" in serve.stdout
+    assert "127.0.0.1" in serve.stdout
+    assert "token" in text
     for tool in _TOOLS:
         assert tool in serve.stdout
     for uri in (
