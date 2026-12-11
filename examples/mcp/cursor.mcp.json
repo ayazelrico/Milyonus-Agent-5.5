@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "milyonus-memory": {
+      "type": "stdio",
+      "command": "milyonus",
+      "args": ["mcp", "serve"]
+    }
+  }
+}

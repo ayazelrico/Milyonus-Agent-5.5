@@ -22,6 +22,7 @@ nav:
   - Comparison: comparison.md
   - WhatsApp: whatsapp.md
   - Editor (ACP): acp.md
+  - Memory MCP: mcp.md
   - Docker: docker.md
   - Operator (T0): operator.md
   - Production: production.md

@@ -37,7 +37,7 @@ only, and ticks its box in the same pull request.
 - [x] Day 4 — Erase tombstones; ledger hashes stay verifiable.
 - [x] Day 5 — MCP server skeleton (stdio; tools search / why / pending).
 - [x] Day 6 — `propose` tool (pipeline only, never direct write) + revoke preview.
-- [ ] Day 7 — `milyonus mcp serve` + Cursor/Claude example configs + tests.
+- [x] Day 7 — `milyonus mcp serve` + Cursor/Claude example configs + tests.
 
 ## Week 2 — protocol product + honesty
 

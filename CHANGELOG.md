@@ -31,6 +31,16 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
   `<data>/t` is rejected, so tenant homes cannot be redirected as a group.
 
 ### Added
+- `milyonus mcp serve` starts the verified-memory MCP server on stdio (the
+  same server as `python -m milyonus.mcp`). Newline-delimited JSON-RPC on
+  stdin/stdout. Tools remain `search`, `why`, `pending`, `propose`, and
+  `revoke_preview`. Before it listens, the command loads the home `.env`
+  (`MILYONUS_HOME` or `~/.milyonus`). A variable already set in the
+  environment is left unchanged. Example stdio configs that run `milyonus`
+  with arguments `mcp` and `serve`: `examples/mcp/cursor.mcp.json` (Cursor
+  `.cursor/mcp.json` or `~/.cursor/mcp.json`) and
+  `examples/mcp/claude.mcp.json` (Claude Code `.mcp.json`, or the same
+  `mcpServers` entry in Claude Desktop's `claude_desktop_config.json`).
 - MCP server over stdio (`python -m milyonus.mcp`). Newline-delimited JSON-RPC
   on stdin/stdout. It opens the current home (`MILYONUS_HOME` or
   `~/.milyonus`) and exposes `search` (active memory only — trust-weighted
@@ -66,6 +76,9 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
   include `.env` values, API keys, or operator private material.
 
 ### Security
+- `milyonus mcp serve` writes protocol messages to stdout. An invalid config
+  file is reported on stderr and the process exits 1. Values read from the
+  home `.env` are not printed.
 - MCP `propose` has no direct-write path into active memory. A verifier
   denial, an injection string, a third-party candidate short of the
   confirmation count, and T4 sources stay out of `state=active`. Arguments
