@@ -38,6 +38,7 @@ from milyonus.security.risk import RiskEngine
 from milyonus.tools.browser.tools import make_browser_tools
 from milyonus.tools.email.tools import make_email_tools
 from milyonus.tools.fs.tools import make_fs_tools
+from milyonus.tools.mcp.elicitation import bind_approval_gate, reset_approval_gate
 from milyonus.tools.registry import ToolRegistry
 from milyonus.tools.terminal.tools import make_shell_tool
 from milyonus.tools.vision.tools import make_vision_tools
@@ -169,7 +170,13 @@ class GatewayServer:
         session.history.append(Message(role="user", content=msg.text))
         try:
             loop = self._build_loop(adapter, msg)
-            answer = await loop.run_turn(session.history)
+            # Same RiskEngine and approve callback as the tool-call path.
+            # Reset afterward so the next user does not inherit this prompt.
+            gate = bind_approval_gate(self.risk, loop.approve)
+            try:
+                answer = await loop.run_turn(session.history)
+            finally:
+                reset_approval_gate(gate)
         except ProviderError as exc:
             answer = f"Provider error: {exc}"
         _log.info("reply -> %s: %s", msg.user_id, (answer or "")[:80])

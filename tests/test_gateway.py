@@ -74,6 +74,34 @@ async def test_pairing_flow(tmp_path):
     assert any("successful" in m.text for m in adapter.sent)
 
 
+async def test_turn_installs_the_elicitation_gate(tmp_path, monkeypatch):
+    """The channel turn uses the same RiskEngine the tool approver uses.
+
+    The gate is gone when the turn ends, so the next user cannot inherit it.
+    """
+    from milyonus.core.loop import AgentLoop
+    from milyonus.tools.mcp.elicitation import current_approval_gate
+
+    adapter = FakeAdapter()
+    srv = _server(tmp_path, adapter)
+    seen: dict = {}
+
+    async def spy(self, history):
+        gate = current_approval_gate()
+        seen["gate"] = gate
+        seen["same_engine"] = gate is not None and gate.engine is srv.risk
+        seen["same_approve"] = gate is not None and gate.approve is self.approve
+        return "ok"
+
+    monkeypatch.setattr(AgentLoop, "run_turn", spy)
+    code = srv.pairing.new_code("telegram")
+    await srv.handle(adapter, InboundMessage("telegram", "u1", f"/pair {code}"))
+    await srv.handle(adapter, InboundMessage("telegram", "u1", "kimsin?"))
+    assert seen["same_engine"] is True
+    assert seen["same_approve"] is True
+    assert current_approval_gate() is None
+
+
 async def test_authorized_turn(tmp_path):
     adapter = FakeAdapter()
     srv = _server(tmp_path, adapter)

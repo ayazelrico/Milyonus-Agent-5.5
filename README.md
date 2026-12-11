@@ -489,6 +489,25 @@ risk = "caution"
 token_env = "MILYONUS_MCP_TOKEN"
 ```
 
+**Elicitation.** A server may send `elicitation/create` while a request is in
+flight. The client declares form elicitation (`elicitation.form` on the
+stdio offer, and an empty `elicitation` object on the HTTP offer, which is
+form mode). It does not declare URL mode. A URL elicitation is JSON-RPC
+error `-32602`. The URL is not opened and not fetched. Any other server
+request is method-not-found (`-32601`).
+
+A form is classified by the RiskEngine as `mcp_elicitation`. That decision is
+never automatic, and a session grant does not cover it. Credential-shaped
+field names and titles (password, API key, token, and the same class) are
+blocked. The interactive CLI and a channel turn hand the request to the same
+approval callback as a tool call. There is no separate form UI. The only
+values the client will submit are schema defaults (or a single `const`) that
+the approval was shown. An approval answers `accept` with exactly that
+object. A denial, a block, a missing callback, or a required field with no
+default answers `decline` and sends no field values. Connect (`initialize`
+and `tools/list`) and `milyonus mcp tools` do not install the callback, so
+an elicitation there is declined. A scheduled run does not install it either.
+
 A server that fails to connect is **reported and skipped**. It does not block
 the session or the other servers.
 

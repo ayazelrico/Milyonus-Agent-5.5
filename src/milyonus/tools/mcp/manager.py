@@ -73,6 +73,7 @@ class MCPManager:
             client: MCPClient | StreamableHTTPClient | None = None
             try:
                 client = _client_for(cfg)
+                client.server_name = cfg.name
                 await asyncio.wait_for(client.start(), timeout=_START_TIMEOUT)
                 tools = await asyncio.wait_for(
                     client.as_tools(prefix=f"mcp_{cfg.name}", risk=cfg.risk),

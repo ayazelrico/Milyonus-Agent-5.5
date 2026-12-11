@@ -20,6 +20,10 @@ Do not open a public issue for a security report. We aim to acknowledge within
   data fence and never executed as a command.
 - **Irreversible/outward actions require approval** and this cannot be waived
   by a blanket "always allow".
+- **MCP elicitation is that same approval path.** A server `elicitation/create`
+  is never accepted automatically. Credential-shaped form fields are blocked.
+  With no interactive approval callback, the client declines. URL elicitation
+  is rejected and is not opened or fetched.
 - **SSRF protection is always on** and fail-closed.
 - **Credentials are filtered** out of subprocess env and redacted from output.
 
