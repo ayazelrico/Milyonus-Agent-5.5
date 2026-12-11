@@ -19,6 +19,8 @@ _METADATA_HOSTS = {
     "169.254.169.254",
     "metadata",
 }
+# The MCP HTTP client refuses these hosts before it can send a bearer token.
+METADATA_HOSTS = frozenset(_METADATA_HOSTS)
 
 _BLOCKED_SCHEMES = {"file", "gopher", "ftp", "data", "dict"}
 

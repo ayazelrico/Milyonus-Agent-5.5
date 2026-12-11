@@ -45,7 +45,7 @@ only, and ticks its box in the same pull request.
 - [x] Day 9 — Trust-weighted recall + `user_recall`; data-fence instructions for foreign hosts.
 - [x] Day 10 — Streamable HTTP transport for the server.
 - [x] Day 11 — MCP client: fix stdio framing + protocol version.
-- [ ] Day 12 — MCP client: HTTP/streamable transport.
+- [x] Day 12 — MCP client: HTTP/streamable transport.
 - [ ] Day 13 — Elicitation -> existing approval / RiskEngine path.
 - [ ] Day 14 — Docker sandbox: wire `sandbox_backend` into run_shell; fail closed if Docker missing.
 

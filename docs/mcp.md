@@ -153,3 +153,11 @@ sessions. A missing `MCP-Protocol-Version` header is treated as `2025-03-26`.
 The listen URL is written to stderr. Protocol bytes are not written to
 stdout. The tools, resources, and data fence are the ones documented above.
 The example Cursor and Claude files stay stdio.
+
+The Milyonus agent can connect to this endpoint as a client. An
+`[[mcp_servers]]` entry with `url` set to the listen URL and `token_env`
+naming the variable that holds the same bearer token POSTs one JSON-RPC
+message at a time. It offers `2025-06-18` and keeps `2025-06-18` or
+`2025-03-26`. It accepts a JSON body or SSE `event: message`. It does not
+open the GET stream this server answers with 405. A stdio `command` entry is
+a different client. See "Connecting MCP servers" in the README.

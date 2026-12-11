@@ -1,9 +1,10 @@
 """`milyonus mcp ...` — external MCP servers, and this install's memory server.
 
 `list`, `tools`, and `example` read the same `config.mcp_servers` the agent
-uses, so what you see there is what the model would be offered. `serve` starts
-the verified-memory MCP server on stdio (the same server as
-`python -m milyonus.mcp`). `serve --http` is Streamable HTTP on loopback.
+uses, so what you see there is what the model would be offered. An entry is a
+stdio `command` or a Streamable HTTP `url`. `serve` starts the verified-memory
+MCP server on stdio (the same server as `python -m milyonus.mcp`).
+`serve --http` is Streamable HTTP on loopback.
 """
 
 from __future__ import annotations
@@ -39,10 +40,11 @@ def mcp_list() -> None:
     table.add_column("Name")
     table.add_column("Enabled")
     table.add_column("Risk")
-    table.add_column("Command", overflow="fold")
+    table.add_column("Target", overflow="fold")
     for s in cfg.mcp_servers:
         on = f"[{PALETTE['ok']}]yes[/]" if s.enabled else f"[{PALETTE['chrome_500']}]no[/]"
-        table.add_row(s.name, on, s.risk, " ".join(s.command))
+        target = s.url if s.url is not None else " ".join(s.command or [])
+        table.add_row(s.name, on, s.risk, target)
     console.print(table)
 
 
@@ -165,7 +167,14 @@ def mcp_example() -> None:
         'command = ["npx", "-y", "@modelcontextprotocol/server-github"]\n'
         "enabled = true\n"
         'risk = "caution"                    # tools gated by the RiskEngine\n'
-        'env_passthrough = ["GITHUB_TOKEN"]  # grant just this server its key'
+        'env_passthrough = ["GITHUB_TOKEN"]  # grant just this server its key\n'
+        "\n"
+        "[[mcp_servers]]\n"
+        'name = "memory_http"\n'
+        'url = "http://127.0.0.1:8765/mcp"\n'
+        "enabled = true\n"
+        'risk = "caution"\n'
+        'token_env = "MILYONUS_MCP_TOKEN"  # bearer token lives in the environment'
     )
     # markup=False so rich does not eat the TOML's [[...]] as style tags.
     console.print(block, markup=False, highlight=False)

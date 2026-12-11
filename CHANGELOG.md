@@ -40,6 +40,26 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
   `<data>/t` is rejected, so tenant homes cannot be redirected as a group.
 
 ### Added
+- Streamable HTTP for the MCP client. An `[[mcp_servers]]` entry may set
+  `url` instead of `command`. The client POSTs one JSON-RPC message to that
+  endpoint. `Accept` is `application/json` and `text/event-stream`. A response
+  is one JSON object, or SSE events whose name is `message`. It offers
+  protocol `2025-06-18` and keeps the session only for `2025-06-18` or
+  `2025-03-26`. Any other `protocolVersion` does not send
+  `notifications/initialized`. Later requests send `MCP-Protocol-Version`
+  set to the accepted version. A notification is HTTP 202 with an empty body.
+  `http` URLs must be loopback. `https` may name another host. Userinfo,
+  query, and fragment are rejected. Config validation errors omit the
+  rejected value, so a token in that URL is not printed. A literal link-local,
+  unspecified, or
+  multicast address, or a cloud-metadata hostname, is refused. An `https`
+  hostname is not resolved before connect. `token_env` names the bearer-token
+  variable. There is no config field for the token. The client does not open
+  a GET stream, does not send `Last-Event-ID`, and does not follow redirects
+  or use `HTTP_PROXY`. It sends `DELETE` only when initialize returned
+  `Mcp-Session-Id`; HTTP 405 completes that close. The request body is capped
+  at 1 MiB. A response over 10 MiB is an error. Tool text is redacted. Stdio
+  `command` entries are unchanged.
 - Streamable HTTP for the verified-memory MCP server. `milyonus mcp serve
   --http` and `python -m milyonus.mcp --http` listen on `127.0.0.1` port
   `8765` (`--port` overrides the port; `--host` may be another loopback

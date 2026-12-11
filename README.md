@@ -432,12 +432,15 @@ milyonus selfmod rollback [--to <tag>]
 
 ## ✦ Connecting MCP servers
 
-Milyonus is an **MCP client** for stdio servers: declare one in
-`config.toml` and its tools appear to the agent, namespaced `mcp_<name>_<tool>`.
-Each message is one JSON-RPC object on its own line. The client offers
-protocol version `2025-11-25` and keeps the session when the server answers
-with that version or with `2025-06-18`, `2025-03-26`, or `2024-11-05`. Any
-other answer, including `2026-07-28`, disconnects.
+Milyonus is an **MCP client**. A server in `config.toml` exposes its tools to
+the agent, namespaced `mcp_<name>_<tool>`. Each entry is either a stdio
+`command` or a Streamable HTTP `url`, not both.
+
+**Stdio.** `command` is the argv of a subprocess. Each message is one JSON-RPC
+object on its own line. The client offers protocol version `2025-11-25` and
+keeps the session when the server answers with that version or with
+`2025-06-18`, `2025-03-26`, or `2024-11-05`. Any other answer, including
+`2026-07-28`, disconnects.
 
 ```toml
 [[mcp_servers]]
@@ -448,17 +451,51 @@ risk = "caution"                    # every tool gated by the RiskEngine
 env_passthrough = ["GITHUB_TOKEN"]  # grant just this server its key
 ```
 
-External servers are treated as **untrusted subprocesses**: the child gets a
-**filtered environment** (secret-looking vars are stripped unless you name them
-in `env_passthrough`), their output is **redacted**, and their tools default to
-`caution` so side effects hit the same approval path as everything else. A server
-that fails to start is **reported and skipped** — it never blocks the session or
-the other servers.
+A stdio server is an **untrusted subprocess**. The child gets a **filtered
+environment** (secret-looking vars are stripped unless named in
+`env_passthrough`), its output is **redacted**, and its tools default to
+`caution`.
+
+**Streamable HTTP.** `url` is the full endpoint, path included. For this
+install's memory server that is `http://127.0.0.1:8765/mcp`. The client POSTs
+one JSON-RPC message at a time. It offers `2025-06-18` and keeps the session
+only for `2025-06-18` or `2025-03-26`. `2024-11-05` (the older HTTP+SSE
+transport), `2025-11-25`, and `2026-07-28` disconnect, and
+`notifications/initialized` is not sent. `Accept` lists `application/json` and
+`text/event-stream`. A response is one JSON object, or SSE events whose event
+name is `message` (a missing name counts as `message`). A notification expects
+HTTP 202 and an empty body. After initialize, `MCP-Protocol-Version` is the
+accepted version. `http` is loopback only (`localhost`, `127.0.0.0/8`, or
+`::1`). `https` may name another host. A literal link-local address, an
+unspecified or multicast address, or a cloud-metadata hostname is refused.
+The URL cannot carry userinfo, a query, or a fragment. Config errors omit
+the rejected value, so a token in that URL is not printed. An `https`
+hostname is not resolved before connect. `token_env` names the variable that
+holds the bearer token. The client sends `Authorization: Bearer` and does not
+print the token. There is no token field in the config. The client does not
+open a GET event stream, does not send `Last-Event-ID`, and does not resume a
+dropped stream. If initialize returns `Mcp-Session-Id`, later requests send
+it and close sends `DELETE`. HTTP 405, which this install's server answers,
+completes that close. Tool output is redacted. `env_passthrough` does not
+apply to `url`. Redirects are not followed, and the client does not use
+`HTTP_PROXY`, `ALL_PROXY`, or `.netrc`.
+
+```toml
+[[mcp_servers]]
+name = "memory_http"
+url = "http://127.0.0.1:8765/mcp"
+enabled = true
+risk = "caution"
+token_env = "MILYONUS_MCP_TOKEN"
+```
+
+A server that fails to connect is **reported and skipped**. It does not block
+the session or the other servers.
 
 ```bash
 milyonus mcp list          # configured servers
 milyonus mcp tools [name]  # connect and list what each exposes
-milyonus mcp example       # a ready-to-paste config block
+milyonus mcp example       # ready-to-paste config blocks
 ```
 
 ## ✦ Memory MCP server
@@ -482,7 +519,9 @@ file is reported on stderr and the process exits 1.
 server over Streamable HTTP: `POST /mcp` on `127.0.0.1` port `8765`. It refuses
 any non-loopback bind. A bearer token (`--token` or `MILYONUS_MCP_TOKEN`, at
 least 16 characters) is required and is not printed. `GET` is 405 — there is
-no server-push event stream and no session id. Details: [docs/mcp.md](docs/mcp.md).
+no server-push event stream and no session id. The agent's HTTP client reaches
+it with `url = "http://127.0.0.1:8765/mcp"` and `token_env` set to the variable
+that holds that token. Details: [docs/mcp.md](docs/mcp.md).
 
 Cursor and Claude launch that command as a stdio subprocess. The example files
 [`examples/mcp/cursor.mcp.json`](examples/mcp/cursor.mcp.json) and
