@@ -31,6 +31,15 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
   `<data>/t` is rejected, so tenant homes cannot be redirected as a group.
 
 ### Added
+- MCP resources on the verified-memory server. `resources/list` and
+  `resources/read` serve three read-only JSON documents:
+  `milyonus://memory/active` (every active row, with current trust),
+  `milyonus://memory/quarantine` (every `state=pending` row; staged operator
+  rows are not included), and `milyonus://memory/ledger/verify`
+  (`ledger_intact`, the ledger row count, and the stored tip hash). Neither
+  list is capped at the 200-row display page. `resources/templates/list` is
+  empty. A read does not write, promote, or rewrite the ledger. An unknown
+  URI is not opened. The server does not subscribe to resource updates.
 - `milyonus mcp serve` starts the verified-memory MCP server on stdio (the
   same server as `python -m milyonus.mcp`). Newline-delimited JSON-RPC on
   stdin/stdout. Tools remain `search`, `why`, `pending`, `propose`, and

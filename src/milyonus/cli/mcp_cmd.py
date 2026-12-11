@@ -82,9 +82,11 @@ def mcp_serve() -> None:
 
     Newline-delimited JSON-RPC on stdin and stdout, the same server as
     `python -m milyonus.mcp`. Tools: search, why, pending, propose,
-    revoke_preview. The home is MILYONUS_HOME or ~/.milyonus. This command
-    loads that home's .env first; a variable already set in the environment
-    is left unchanged. Protocol messages are the only stdout.
+    revoke_preview. Read-only resources: milyonus://memory/active,
+    milyonus://memory/quarantine, milyonus://memory/ledger/verify.
+    The home is MILYONUS_HOME or ~/.milyonus. This command loads that home's
+    .env first; a variable already set in the environment is left unchanged.
+    Protocol messages are the only stdout.
     """
     import sys
 

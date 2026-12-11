@@ -113,6 +113,12 @@ def test_mcp_help_lists_serve_and_external_commands():
     assert "http" not in text
     for tool in _TOOLS:
         assert tool in serve.stdout
+    for uri in (
+        "milyonus://memory/active",
+        "milyonus://memory/quarantine",
+        "milyonus://memory/ledger/verify",
+    ):
+        assert uri in serve.stdout
 
 
 def test_console_script_serve_help():
@@ -224,6 +230,7 @@ def test_serve_stdio_roundtrip_uses_example_args(tmp_path):
         )
         assert init["result"]["protocolVersion"] == "2024-11-05"
         assert init["result"]["serverInfo"]["name"] == "milyonus-memory"
+        assert init["result"]["capabilities"]["resources"]["subscribe"] is False
         listed = send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         assert [tool["name"] for tool in listed["result"]["tools"]] == list(_TOOLS)
         found = send(
@@ -237,6 +244,17 @@ def test_serve_stdio_roundtrip_uses_example_args(tmp_path):
         body = json.loads(found["result"]["content"][0]["text"])
         assert [hit["id"] for hit in body["hits"]] == [active]
         assert body["mode"] == "substring"
+        read = send(
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "resources/read",
+                "params": {"uri": "milyonus://memory/active"},
+            }
+        )
+        document = json.loads(read["result"]["contents"][0]["text"])
+        assert [item["id"] for item in document["items"]] == [active]
+        assert document["items"][0]["state"] == "active"
     finally:
         proc.stdin.close()
         try:

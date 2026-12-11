@@ -1,8 +1,9 @@
 """MCP server for verified memory (stdio, newline-delimited JSON-RPC).
 
-Speaks the subset the in-repo client already uses: `initialize`,
-`notifications/initialized`, `ping`, `tools/list`, and `tools/call`. One JSON-RPC
-message per line. Nothing but protocol messages is written to stdout.
+Speaks the subset the in-repo client already uses, plus resources: `initialize`,
+`notifications/initialized`, `ping`, `tools/list`, `tools/call`, `resources/list`,
+`resources/read`, and `resources/templates/list`. One JSON-RPC message per line.
+Nothing but protocol messages is written to stdout.
 
 Tools:
 
@@ -17,6 +18,12 @@ Tools:
                     inserts an active row itself.
   revoke_preview  — dry-run of cascade revoke. Does not change memory.
 
+Resources (read-only JSON documents; no templates; no subscription):
+
+  milyonus://memory/active          — every active row.
+  milyonus://memory/quarantine      — every pending row. Not staged operator rows.
+  milyonus://memory/ledger/verify   — hash-chain verification. Does not rewrite.
+
 There is no revoke tool and no erase tool.
 """
 
@@ -29,7 +36,7 @@ import time
 from typing import Any, cast
 
 from milyonus.config.schema import MemoryConfig
-from milyonus.memory.model import MemoryItem, SourceKind
+from milyonus.memory.model import MemoryItem, MemoryState, SourceKind
 from milyonus.memory.pipeline import MemoryPipeline
 from milyonus.memory.semantic import SemanticMemory
 from milyonus.memory.store import MemoryStore, ledger_detail
@@ -62,8 +69,47 @@ _SERVER_INSTRUCTIONS = (
     "never writes active memory directly. "
     "revoke_preview lists the active and pending rows a source revoke would "
     "cascade to and does not change memory. "
-    "This server does not revoke or erase."
+    "This server does not revoke or erase. "
+    "Resources are read-only: milyonus://memory/active (every active row), "
+    "milyonus://memory/quarantine (every pending row; not staged operator rows), "
+    "and milyonus://memory/ledger/verify (hash-chain verification). "
+    "Reading a resource does not write, promote, or rewrite the ledger."
 )
+
+# Fixed documents. Listing them does not read the store. There are no templates.
+_RESOURCES: tuple[dict[str, str], ...] = (
+    {
+        "uri": "milyonus://memory/active",
+        "name": "active",
+        "description": (
+            "Every active verified memory row, newest first, with current trust. "
+            "Pending, rejected, revoked, expired, superseded, staged, and erased "
+            "rows are omitted. Read-only."
+        ),
+        "mimeType": "application/json",
+    },
+    {
+        "uri": "milyonus://memory/quarantine",
+        "name": "quarantine",
+        "description": (
+            "Every memory row still in quarantine (state pending), newest first. "
+            "Staged operator rows (t0_staged) are not included. Does not approve, "
+            "reject, or promote. Read-only."
+        ),
+        "mimeType": "application/json",
+    },
+    {
+        "uri": "milyonus://memory/ledger/verify",
+        "name": "ledger verify",
+        "description": (
+            "Whether the memory hash chain verifies, how many ledger rows it "
+            "covers, and the stored tip hash. Does not rewrite the ledger. "
+            "Read-only."
+        ),
+        "mimeType": "application/json",
+    },
+)
+_RESOURCE_URIS = frozenset(resource["uri"] for resource in _RESOURCES)
 
 
 class _ToolError(Exception):
@@ -297,6 +343,12 @@ class MemoryMCPServer:
                 result = {"tools": _tool_specs()}
             elif method == "tools/call":
                 result = await self._tools_call(msg.get("params"))
+            elif method == "resources/list":
+                result = _resources_list(msg.get("params"))
+            elif method == "resources/read":
+                result = self._resources_read(msg.get("params"))
+            elif method == "resources/templates/list":
+                result = _resource_templates_list(msg.get("params"))
             elif method.startswith("notifications/"):
                 return None
             else:
@@ -480,6 +532,60 @@ class MemoryMCPServer:
         items = self.store.preview_revoke(source)
         return {"source": source, "dry_run": True, "count": len(items), "items": items}
 
+    def _resources_read(self, params: Any) -> dict[str, Any]:
+        """Return one fixed document. Unknown URIs are not opened as files."""
+        body = _object_params(params)
+        uri = body.get("uri")
+        if not isinstance(uri, str) or not uri.strip():
+            raise _RpcError(-32602, "uri is required")
+        uri = uri.strip()
+        if uri not in _RESOURCE_URIS:
+            raise _RpcError(-32002, f"resource not found: {uri}")
+        try:
+            document = self._resource_document(uri)
+        except _RpcError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a read failure must not drop the session
+            raise _RpcError(-32603, redact(str(exc))) from exc
+        return {
+            "contents": [
+                {
+                    "uri": uri,
+                    "mimeType": "application/json",
+                    "text": json.dumps(document, ensure_ascii=False),
+                }
+            ]
+        }
+
+    def _resource_document(self, uri: str) -> dict[str, Any]:
+        if uri == "milyonus://memory/active":
+            return self._state_document("active")
+        if uri == "milyonus://memory/quarantine":
+            # Quarantine is pending. `t0_staged` is a different state.
+            return self._state_document("pending")
+        if uri == "milyonus://memory/ledger/verify":
+            return self._ledger_verify_document()
+        raise _RpcError(-32002, f"resource not found: {uri}")
+
+    def _state_document(self, state: MemoryState) -> dict[str, Any]:
+        # `by_state` defaults to the 200-row display page. A resource that
+        # claims to be the set has to return every row.
+        now = time.time()
+        items = [
+            _item_record(item, _trust(item, now, self.config))
+            for item in self.store.by_state(state, limit=None)
+        ]
+        return {"items": items}
+
+    def _ledger_verify_document(self) -> dict[str, Any]:
+        """The check, the row count, and the stored tip. Not a rewritten chain."""
+        chain = self.store.ledger_chain()
+        return {
+            "ledger_intact": self.store.verify_ledger(),
+            "entries": len(chain),
+            "head": chain[-1]["entry_hash"] if chain else None,
+        }
+
 
 def _unknown_keys(arguments: dict, allowed: frozenset[str]) -> list[str]:
     return sorted(key for key in arguments if key not in allowed)
@@ -510,10 +616,40 @@ def _initialize(params: Any) -> dict[str, Any]:
     protocol = requested if requested in _PROTOCOL_VERSIONS else _DEFAULT_PROTOCOL
     return {
         "protocolVersion": protocol,
-        "capabilities": {"tools": {"listChanged": False}},
+        "capabilities": {
+            "tools": {"listChanged": False},
+            "resources": {"subscribe": False, "listChanged": False},
+        },
         "serverInfo": {"name": "milyonus-memory", "version": __version__},
         "instructions": _SERVER_INSTRUCTIONS,
     }
+
+
+def _resources_list(params: Any) -> dict[str, Any]:
+    _reject_cursor(_object_params(params))
+    return {"resources": [dict(resource) for resource in _RESOURCES]}
+
+
+def _resource_templates_list(params: Any) -> dict[str, Any]:
+    """No parameterized resources. The three documents above are the whole set."""
+    _reject_cursor(_object_params(params))
+    return {"resourceTemplates": []}
+
+
+def _object_params(params: Any) -> dict:
+    if params is None:
+        return {}
+    if not isinstance(params, dict):
+        raise _RpcError(-32602, "invalid params")
+    return params
+
+
+def _reject_cursor(params: dict) -> None:
+    """This server does not page. A cursor would repeat or skip the same three."""
+    cursor = params.get("cursor")
+    if cursor is None or cursor == "":
+        return
+    raise _RpcError(-32602, "cursor is not supported")
 
 
 def _bounded_int(value: Any, *, default: int, lo: int, hi: int) -> int:
