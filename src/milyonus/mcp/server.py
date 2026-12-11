@@ -59,7 +59,8 @@ from milyonus.version import __version__
 
 # Handshake revisions this server answers with the same version. Any other
 # requested version, including one newer than this tuple, is answered as
-# 2024-11-05. The in-repo client offers 2025-11-25 and accepts that answer.
+# 2024-11-05. The in-repo stdio client offers 2025-11-25 and accepts that
+# answer. The in-repo Streamable HTTP client offers 2025-06-18.
 _PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
 _DEFAULT_PROTOCOL = "2024-11-05"
 

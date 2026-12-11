@@ -60,6 +60,8 @@ MIN_TOKEN_CHARS = 16
 # transport, which this server does not implement. A missing header means
 # 2025-03-26, per the spec.
 _HTTP_PROTOCOL_VERSIONS = frozenset({"2025-03-26", "2025-06-18"})
+# Same object the MCP HTTP client accepts. The client offers 2025-06-18.
+HTTP_PROTOCOL_VERSIONS = _HTTP_PROTOCOL_VERSIONS
 _ASSUMED_PROTOCOL = "2025-03-26"
 
 _CORS_ALLOW_HEADERS = (

@@ -7,16 +7,19 @@ security control. Security-relevant fields are grouped so they are easy to audit
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ProviderName = Literal["anthropic", "openai", "local"]
 
 
 class _Strict(BaseModel):
     # extra="forbid" is the whole point: unknown keys raise instead of passing through.
-    model_config = ConfigDict(extra="forbid")
+    # hide_input_in_errors: a rejected value can be a URL query or a command that
+    # holds a secret. Startup prints this error, so the value stays out of it.
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
 
 class ProviderConfig(_Strict):
@@ -106,27 +109,61 @@ class TelemetryConfig(_Strict):
     enabled: bool = False
 
 
-class MCPServerConfig(_Strict):
-    """One external MCP (Model Context Protocol) server the agent may connect to.
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}\Z")
 
-    Milyonus spawns the server as a stdio/JSON-RPC subprocess, lists its tools,
-    and exposes them to the model namespaced as `mcp_<name>_<tool>`. Third-party
-    servers are untrusted: the subprocess gets a *filtered* environment (secrets
-    are stripped unless named in `env_passthrough`), their output is redacted, and
-    their tools default to `caution` risk so the RiskEngine gates side effects.
+
+class MCPServerConfig(_Strict):
+    """One external MCP server the agent may connect to.
+
+    Set ``command`` or ``url``, not both. ``command`` is a stdio subprocess.
+    ``url`` is one Streamable HTTP endpoint. Tools are namespaced
+    ``mcp_<name>_<tool>``. Output is redacted, and tools default to ``caution``
+    so the RiskEngine gates side effects. A stdio child gets a filtered
+    environment (secrets are stripped unless named in ``env_passthrough``).
+    That list does not apply to ``url``. The bearer token is not a field here:
+    ``token_env`` names the variable that holds it.
     """
 
     name: str = Field(pattern=r"^[a-z0-9_]+$", min_length=1, max_length=40)
     # argv to launch the stdio server, e.g. ["npx","-y","@modelcontextprotocol/server-github"].
-    command: list[str] = Field(min_length=1)
+    command: list[str] | None = Field(default=None, min_length=1)
+    # Full Streamable HTTP endpoint, e.g. "http://127.0.0.1:8765/mcp".
+    url: str | None = None
+    # Env var that holds the bearer token for ``url``. The token is not stored
+    # in config. Unset means the client sends no Authorization header.
+    token_env: str | None = None
     enabled: bool = True
-    # Env var names this server may receive. Secret-looking names
+    # Env var names a stdio server may receive. Secret-looking names
     # (KEY/TOKEN/SECRET/PASSWORD/CREDENTIAL/AUTH) are included only when listed
-    # here; every other secret-looking name is stripped.
+    # here; every other secret-looking name is stripped. Not used for ``url``.
     env_passthrough: list[str] = Field(default_factory=list)
     # Default risk applied to every tool this server exposes. "danger" forces an
     # approval prompt on each call; use it for servers that write or reach out.
     risk: Literal["safe", "caution", "danger"] = "caution"
+
+    @model_validator(mode="after")
+    def _one_transport(self) -> MCPServerConfig:
+        from milyonus.tools.mcp.http_url import MCPHTTPUrlError, validate_streamable_http_url
+
+        has_command = self.command is not None
+        has_url = self.url is not None
+        if has_command and has_url:
+            raise ValueError("set command (stdio) or url (Streamable HTTP), not both")
+        if not has_command and not has_url:
+            raise ValueError("set command (stdio) or url (Streamable HTTP)")
+        if self.url is None:
+            if self.token_env is not None:
+                raise ValueError("token_env applies to a Streamable HTTP url, not to command")
+            return self
+        if self.env_passthrough:
+            raise ValueError("env_passthrough applies to a stdio command, not to url")
+        if self.token_env is not None and _ENV_NAME.fullmatch(self.token_env) is None:
+            raise ValueError("token_env must be an environment variable name")
+        try:
+            self.url = validate_streamable_http_url(self.url)
+        except MCPHTTPUrlError as exc:
+            raise ValueError(str(exc)) from exc
+        return self
 
 
 class MilyonusConfig(_Strict):

@@ -3,7 +3,8 @@
 Connects to an MCP server subprocess over stdio, lists its tools, and exposes
 them as Milyonus Tools. The subprocess is spawned with a filtered environment
 (safe_env) so API keys never leak into third-party servers, and tool output is
-redacted.
+redacted. Streamable HTTP is a separate client
+(``milyonus.tools.mcp.http_client``); it uses the same tool wrapping.
 
 Framing is newline-delimited JSON-RPC, one object per line. A message may be
 larger than asyncio's 64 KiB pipe default, up to 10 MiB. A blank or non-JSON
@@ -45,6 +46,36 @@ _LATEST_PROTOCOL_VERSION = "2025-11-25"
 # 10 MiB matches the reference stdio buffer.
 _MAX_MESSAGE_BYTES = 10 * 1024 * 1024
 _SHUTDOWN_WAIT = 2.0
+
+
+def mcp_tool_text(result: dict) -> str:
+    """Join MCP text blocks and redact. A result with no text becomes JSON."""
+    blocks = result.get("content", [])
+    text = "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+    return redact(text or json.dumps(result, ensure_ascii=False))
+
+
+def bind_mcp_tools(
+    caller: Any, specs: list[dict[str, Any]], *, prefix: str, risk: str
+) -> list[Tool]:
+    """Wrap MCP tool specs as Milyonus tools. ``caller`` must have ``call_tool``."""
+    tools: list[Tool] = []
+    for spec in specs:
+        name = spec["name"]
+
+        async def handler(args: dict, _name: str = name, _caller: Any = caller) -> str:
+            return await _caller.call_tool(_name, args)
+
+        tools.append(
+            Tool(
+                name=f"{prefix}_{name}",
+                description=spec.get("description", name),
+                parameters=spec.get("inputSchema", {"type": "object"}),
+                handler=handler,
+                risk=risk,  # type: ignore[arg-type]
+            )
+        )
+    return tools
 
 
 class MCPClient:
@@ -169,30 +200,11 @@ class MCPClient:
 
     async def call_tool(self, name: str, arguments: dict) -> str:
         result = await self._request("tools/call", {"name": name, "arguments": arguments})
-        # MCP returns content blocks; join text and redact.
-        blocks = result.get("content", [])
-        text = "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text")
-        return redact(text or json.dumps(result, ensure_ascii=False))
+        return mcp_tool_text(result)
 
     async def as_tools(self, *, prefix: str = "mcp", risk: str = "caution") -> list[Tool]:
         """Wrap the server's tools as Milyonus Tools (namespaced by prefix)."""
-        tools: list[Tool] = []
-        for spec in await self.list_tools():
-            name = spec["name"]
-
-            async def handler(args: dict, _name=name) -> str:
-                return await self.call_tool(_name, args)
-
-            tools.append(
-                Tool(
-                    name=f"{prefix}_{name}",
-                    description=spec.get("description", name),
-                    parameters=spec.get("inputSchema", {"type": "object"}),
-                    handler=handler,
-                    risk=risk,  # type: ignore[arg-type]
-                )
-            )
-        return tools
+        return bind_mcp_tools(self, await self.list_tools(), prefix=prefix, risk=risk)
 
     async def close(self) -> None:
         """Close the server's stdin, then terminate it if it does not exit.
