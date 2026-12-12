@@ -701,7 +701,7 @@ milyonus selfmod  log | rollback
 milyonus cron     add | list | remove   # scheduled tasks (NL/cron/interval)
 milyonus proactive start | suggest    # run the scheduler; suggest automations
 milyonus research "<question>"          # deep web research → a cited report
-milyonus eval     run | tasks    # task-level evaluation + cost/observability
+milyonus eval     run [--trials N] [--k K] | tasks   # TaskBench checks, cost, pass^k
 milyonus acp                 run as an editor agent (ACP)
 ```
 
@@ -748,7 +748,7 @@ Extend Milyonus through the **skill**, **tool**, or **channel adapter** interfac
 - [x] 6 surfaces (CLI, Telegram, WhatsApp, Slack, Discord, ACP)
 - [x] Self-modification harness · subagent delegation · MCP client **+ server config**
 - [x] Hardened Docker · automated PyPI + Docker Hub release
-- [x] Task-level evaluation & observability (success, tools, tokens, cost)
+- [x] Task-level evaluation & observability (success, tools, tokens, cost, pass^k)
 - [x] Proactivity: scheduler (NL→cron), safety policy, automation suggestions
 - [x] Integrations: email (IMAP/SMTP), browser (Playwright), vision (image input)
 - [x] Deep web research (keyless search → cited synthesis) + outreach skills

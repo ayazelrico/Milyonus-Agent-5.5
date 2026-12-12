@@ -40,6 +40,14 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
   `<data>/t` is rejected, so tenant homes cannot be redirected as a group.
 
 ### Added
+- TaskBench is 13 file, data, and code tasks with programmatic checks
+  (`milyonus eval tasks` lists them). `milyonus eval run --trials N` repeats
+  each task in a fresh workspace. The report includes pass^k for each k from
+  1 through N, or for the comma-separated `--k` list: the unbiased estimate
+  that all k trials of a task succeed, C(c, k) / C(n, k), averaged across
+  tasks. When every task has the same number of scored trials, pass^1 equals
+  the success rate. A k larger than N is rejected before any task runs. No
+  score is published here; measuring one takes a live model run.
 - `security.sandbox_backend = "docker"` runs `run_shell` in a one-shot
   container (`python:3.12-slim`, `--pull never`). The workspace is mounted
   read-write at the same path. The container root is read-only, `/tmp` is a
