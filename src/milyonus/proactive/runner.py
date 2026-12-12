@@ -51,6 +51,7 @@ async def run_scheduled_task(
     provider: Provider,
     workspace: Path,
     max_output_tokens: int = 4096,
+    sandbox_backend: str = "local",
 ) -> tuple[str, RunTrace, list[str]]:
     """Run the task's prompt unattended. Returns (answer, trace, denied_tools)."""
     from milyonus.tools.fs.tools import make_fs_tools
@@ -61,7 +62,7 @@ async def run_scheduled_task(
     reg = ToolRegistry()
     for t in make_fs_tools(workspace):
         reg.register(t)
-    reg.register(make_shell_tool(workspace))
+    reg.register(make_shell_tool(workspace, sandbox_backend=sandbox_backend))
     for t in make_web_tools():
         reg.register(t)
 

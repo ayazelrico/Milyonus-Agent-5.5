@@ -105,7 +105,9 @@ class GatewayServer:
         reg = ToolRegistry()
         for t in make_fs_tools(self.workspace):
             reg.register(t)
-        reg.register(make_shell_tool(self.workspace))
+        reg.register(
+            make_shell_tool(self.workspace, sandbox_backend=self.config.security.sandbox_backend)
+        )
         for t in make_web_tools():
             reg.register(t)
         for t in make_email_tools():

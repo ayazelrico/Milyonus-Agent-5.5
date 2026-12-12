@@ -7,9 +7,9 @@ Milyonus is safe by default, but a public deployment should verify each of these
    warning at startup if it is on. Keep default-deny + DM pairing.
 2. **Run the hardened image** (`deploy/Dockerfile` / `deploy/compose.yaml`):
    read-only rootfs, non-root, `cap_drop: ALL`, `no-new-privileges`, `pids_limit`.
-   `security.sandbox_backend = "docker"` is stored and does not change
-   `run_shell`; shell commands still run in that container only because the
-   whole process does.
+   That image is the agent process. `security.sandbox_backend = "docker"` is
+   separate: each `run_shell` runs in its own one-shot container, and the
+   command is not run if Docker is missing. See [docker.md](docker.md).
 3. **Constrain resources** — set container memory/CPU limits.
 4. **Store secrets in `~/.milyonus/.env` with `chmod 600`.** Never in
    `config.toml`, never in the repo. `milyonus doctor` checks the permission.

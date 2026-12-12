@@ -143,7 +143,9 @@ class ACPServer:
         reg = ToolRegistry()
         for t in make_fs_tools(session.cwd):
             reg.register(t)
-        reg.register(make_shell_tool(session.cwd))
+        reg.register(
+            make_shell_tool(session.cwd, sandbox_backend=self.config.security.sandbox_backend)
+        )
         for t in make_web_tools():
             reg.register(t)
         for t in mem_tools:

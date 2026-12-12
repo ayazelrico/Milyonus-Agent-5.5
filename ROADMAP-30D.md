@@ -47,7 +47,7 @@ only, and ticks its box in the same pull request.
 - [x] Day 11 — MCP client: fix stdio framing + protocol version.
 - [x] Day 12 — MCP client: HTTP/streamable transport.
 - [x] Day 13 — Elicitation -> existing approval / RiskEngine path.
-- [ ] Day 14 — Docker sandbox: wire `sandbox_backend` into run_shell; fail closed if Docker missing.
+- [x] Day 14 — Docker sandbox: wire `sandbox_backend` into run_shell; fail closed if Docker missing.
 
 ## Week 3 — proof
 

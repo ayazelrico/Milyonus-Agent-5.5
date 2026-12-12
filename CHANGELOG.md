@@ -40,6 +40,16 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
   `<data>/t` is rejected, so tenant homes cannot be redirected as a group.
 
 ### Added
+- `security.sandbox_backend = "docker"` runs `run_shell` in a one-shot
+  container (`python:3.12-slim`, `--pull never`). The workspace is mounted
+  read-write at the same path. The container root is read-only, `/tmp` is a
+  64 MiB `noexec` tmpfs, the network is `none`, capabilities are dropped,
+  `no-new-privileges` is set, and the pid limit is 256. The process user is
+  the host uid/gid. If `docker` is not on `PATH`, `docker info` fails or
+  times out, or the image is not already local, the command is not run on
+  the host. `ssh`, `modal`, and `daytona` are refused the same way. `local`
+  (the default) still runs the command on the host. Pre-exec checks still
+  run before the tool.
 - MCP client elicitation goes through the existing approval path. A server
   `elicitation/create` (form mode) is classified by the RiskEngine as
   `mcp_elicitation`: never automatic, and a session grant does not cover it.

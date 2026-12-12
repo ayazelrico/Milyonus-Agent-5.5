@@ -15,7 +15,7 @@ t3_ttl_days = 14                # unconfirmed third-party claims expire
 rephrase_similarity = 0.86      # negative-memory rephrase-detection threshold
 
 [security]
-sandbox_backend = "local"       # local | docker | ssh | modal | daytona
+sandbox_backend = "local"       # local (host) | docker (fail closed if docker missing). ssh, modal, daytona are refused.
 gateway_allow_all_users = false # NEVER true in production
 # ssrf_protection is always true and cannot be disabled.
 website_blocklist = []

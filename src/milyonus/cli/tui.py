@@ -91,11 +91,13 @@ def _handle_command(text: str, console: Console, loop, cfg, history: list) -> bo
     return False
 
 
-def _make_registry(root: Path, *extra_tool_groups: list) -> ToolRegistry:
+def _make_registry(
+    root: Path, *extra_tool_groups: list, sandbox_backend: str = "local"
+) -> ToolRegistry:
     reg = ToolRegistry()
     for tool in make_fs_tools(root):
         reg.register(tool)
-    reg.register(make_shell_tool(root))
+    reg.register(make_shell_tool(root, sandbox_backend=sandbox_backend))
     for tool in make_web_tools():
         reg.register(tool)
     for group in extra_tool_groups:
@@ -151,6 +153,7 @@ async def _run_session(root: Path) -> int:
         make_browser_tools(),
         make_vision_tools(provider, root),
         make_research_tools(provider),
+        sandbox_backend=cfg.security.sandbox_backend,
     )
 
     # External MCP servers (opt-in via config.mcp_servers). A failed server is
