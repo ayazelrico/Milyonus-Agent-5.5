@@ -1,1 +1,1 @@
-"""Task-level evaluation: TaskBench tasks, the runner, and pass^k."""
+"""Task-level evaluation and the HEAMS memory-adapter skeleton."""

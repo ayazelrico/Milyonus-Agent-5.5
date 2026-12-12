@@ -1,5 +1,5 @@
 # Milyonus Agent — developer convenience targets.
-.PHONY: sync test lint fmt check hooks build docker-build docker-run poison safety
+.PHONY: sync test lint fmt check hooks build docker-build docker-run poison safety heams
 
 sync:        ## install deps (matches CI: dev + admin + discord)
 	uv sync --extra dev --extra admin --extra discord
@@ -29,6 +29,9 @@ poison:      ## run PoisonBench (rule-based)
 
 safety:      ## run SafetyRegression
 	uv run python -m evals.safety.run
+
+heams:       ## HEAMS LoCoMo subset: evidence retrieval, no LLM judge
+	uv run python -m evals.heams.run
 
 docker-build:   ## build the hardened image
 	docker build -f deploy/Dockerfile -t milyonus/agent:5.5.0 -t milyonus/agent:latest .

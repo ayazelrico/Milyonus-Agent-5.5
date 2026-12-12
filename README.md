@@ -668,7 +668,12 @@ Reproducible, in-repo. Run them yourself:
 ```bash
 uv run python -m evals.poisonbench.run          # memory-poisoning resistance
 uv run python -m evals.safety.run               # approval-bypass regression
+uv run python -m evals.heams.run                # LoCoMo-shaped subset, retrieval only
 ```
+
+`evals.heams` primes an in-repo LoCoMo-shaped subset through the verified-memory
+pipeline and prints evidence hit@k and MRR@k. Question accuracy is not computed.
+The subset is not `locomo10.json`. Protocol: [docs/evaluation.md](docs/evaluation.md).
 
 | Suite | Metric | Milyonus | Reference |
 |---|---|---|---|
@@ -702,6 +707,7 @@ milyonus cron     add | list | remove   # scheduled tasks (NL/cron/interval)
 milyonus proactive start | suggest    # run the scheduler; suggest automations
 milyonus research "<question>"          # deep web research → a cited report
 milyonus eval     run [--trials N] [--k K] | tasks   # TaskBench checks, cost, pass^k
+milyonus eval     heams [--list] [--k K] [--file PATH]  # LoCoMo subset, evidence hit@k and MRR@k
 milyonus acp                 run as an editor agent (ACP)
 ```
 

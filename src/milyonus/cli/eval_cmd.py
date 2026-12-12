@@ -8,7 +8,7 @@ from rich.table import Table
 
 from milyonus.brand import GLYPH, PALETTE
 
-eval_app = typer.Typer(help="Task-level evaluation and observability.")
+eval_app = typer.Typer(help="TaskBench, and the HEAMS LoCoMo memory-adapter skeleton.")
 console = Console()
 
 
@@ -107,3 +107,65 @@ def eval_tasks() -> None:
         console.print(
             f"[{PALETTE['cyan_400']}]{task.category}[/] · [bold]{task.id}[/]: {task.prompt}"
         )
+
+
+@eval_app.command("heams")
+def eval_heams(
+    file: str | None = typer.Option(
+        None,
+        "--file",
+        help="LoCoMo-shaped JSON. Default: the in-repo subset, which is not locomo10.json.",
+    ),
+    k: int = typer.Option(
+        10,
+        "--k",
+        min=1,
+        max=50,
+        help="Recall window. The report's evidence hit@k and MRR@k use this.",
+    ),
+    list_only: bool = typer.Option(
+        False,
+        "--list",
+        help="List scored questions. Does not prime memory.",
+    ),
+) -> None:
+    """Prime a LoCoMo-shaped subset and report evidence retrieval.
+
+    Each conversation uses a temporary store. Questions are not written into
+    memory. Category 5 is excluded. The report is evidence hit@k and MRR@k.
+    Question accuracy is not computed. This command does not read the home
+    state.db.
+    """
+    import asyncio
+    from pathlib import Path
+
+    from milyonus.evaluation.heams import (
+        CORPUS_SUBSET,
+        HeamsProtocolError,
+        format_list,
+        format_report,
+        load_locomo_path,
+        load_subset,
+        run_samples,
+        run_subset,
+    )
+
+    try:
+        if file:
+            path = Path(file)
+            samples = load_locomo_path(path)
+            corpus = f"file {path}"
+        else:
+            samples = load_subset()
+            corpus = CORPUS_SUBSET
+        if list_only:
+            console.print(format_list(samples, corpus=corpus), markup=False, highlight=False)
+            return
+        if file:
+            run = asyncio.run(run_samples(samples, k=k, corpus=corpus))
+        else:
+            run = asyncio.run(run_subset(k=k))
+    except HeamsProtocolError as exc:
+        console.print(f"[{PALETTE['risk']}]{exc}[/]")
+        raise typer.Exit(code=1) from exc
+    console.print(format_report(run), markup=False, highlight=False)
