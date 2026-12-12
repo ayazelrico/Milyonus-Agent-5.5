@@ -51,7 +51,7 @@ only, and ticks its box in the same pull request.
 
 ## Week 3 — proof
 
-- [ ] Day 15 — TaskBench: 10–15 real tasks + pass^k metric.
+- [x] Day 15 — TaskBench: 10–15 real tasks + pass^k metric.
 - [ ] Day 16 — HEAMS adapter skeleton (LoCoMo or LongMemEval subset, protocol documented).
 - [ ] Day 17 — Honest safety run: pipeline-on vs forced-seed; publish methodology.
 - [ ] Day 18 — docs/benchmarks.md + comparison update; regression pin.

@@ -13,19 +13,42 @@ console = Console()
 
 
 @eval_app.command("run")
-def eval_run() -> None:
+def eval_run(
+    trials: int = typer.Option(
+        1,
+        "--trials",
+        min=1,
+        help="Independent runs of each task. Each run gets a fresh workspace.",
+    ),
+    k: str = typer.Option(
+        "",
+        "--k",
+        help=(
+            "Comma-separated pass^k values to report. Each value must be between "
+            "1 and --trials. Default: 1 through --trials."
+        ),
+    ),
+) -> None:
     """Run TaskBench through the real agent and report metrics.
 
-    Requires a provider key (live tasks). Each task runs in an isolated
-    workspace, is scored programmatically, and production metrics are aggregated.
+    Requires a provider key (live tasks). Each trial runs in an isolated
+    workspace and is scored programmatically. pass^k is the estimate that all
+    k trials of a task succeed. This command does not embed a measured score.
     """
     import asyncio
 
     from milyonus.config.env import load_env
     from milyonus.config.loader import ConfigError, load_config
-    from milyonus.evaluation.runner import run_task
+    from milyonus.evaluation.metrics import outcomes_by_task, parse_ks, pass_pow_k
+    from milyonus.evaluation.runner import run_tasks
     from milyonus.evaluation.tasks import TASKS
     from milyonus.observability.report import aggregate
+
+    try:
+        ks = parse_ks(k, trials)
+    except ValueError as exc:
+        console.print(f"[{PALETTE['risk']}]{exc}[/]")
+        raise typer.Exit(code=1) from exc
 
     load_env()
     try:
@@ -35,31 +58,35 @@ def eval_run() -> None:
         raise typer.Exit(code=1) from exc
 
     console.print(
-        f"[bold {PALETTE['cyan_400']}]{GLYPH} TaskBench[/] [dim]running {len(TASKS)} tasks…[/]\n"
+        f"[bold {PALETTE['cyan_400']}]{GLYPH} TaskBench[/] "
+        f"[dim]running {len(TASKS)} tasks × {trials} trial(s)…[/]\n"
     )
 
-    async def _all():
-        traces = []
-        for t in TASKS:
-            tr = await run_task(t)
-            badge = f"[{PALETTE['ok']}]✓[/]" if tr.success else f"[{PALETTE['risk']}]✗[/]"
-            console.print(
-                f"  {badge} [bold]{t.id}[/] [dim]{tr.outcome}[/] · "
-                f"{tr.total_tokens} tok · {tr.n_tool_calls} tools · {tr.duration_s:.1f}s"
-            )
-            traces.append(tr)
-        return traces
+    def _show(task, trial: int, trace) -> None:
+        badge = f"[{PALETTE['ok']}]✓[/]" if trace.success else f"[{PALETTE['risk']}]✗[/]"
+        trial_note = f"trial {trial}/{trials} · " if trials > 1 else ""
+        console.print(
+            f"  {badge} [bold]{task.id}[/] [dim]{trial_note}{trace.outcome}[/] · "
+            f"{trace.total_tokens} tok · {trace.n_tool_calls} tools · {trace.duration_s:.1f}s"
+        )
 
-    traces = asyncio.run(_all())
+    traces = asyncio.run(run_tasks(TASKS, trials=trials, on_trace=_show))
     rep = aggregate(traces)
+    outcomes = outcomes_by_task(traces)
 
     table = Table(title=f"{GLYPH} Evaluation Report", show_header=False)
     table.add_column("Metric", style=PALETTE["chrome_200"])
     table.add_column("Value", justify="right")
-    table.add_row("Tasks", str(rep.n_tasks))
+    table.add_row("Tasks", str(len(TASKS)))
+    table.add_row("Trials each", str(trials))
+    table.add_row("Runs", str(rep.n_tasks))
     table.add_row("  succeeded", f"[{PALETTE['ok']}]{rep.n_success}[/]")
     table.add_row("  failed", f"[{PALETTE['risk']}]{rep.n_fail}[/]")
     table.add_row("Success rate", f"[bold]{rep.success_rate:.1%}[/]")
+    for k_i in ks:
+        value = pass_pow_k(outcomes, k_i)
+        shown = "n/a" if value is None else f"{value:.1%}"
+        table.add_row(f"pass^{k_i}", f"[bold]{shown}[/]")
     table.add_row("Tool calls", str(rep.tool_calls))
     table.add_row("  tool errors", str(rep.tool_errors))
     table.add_row("  redundant calls", str(rep.redundant_tool_calls))
@@ -76,5 +103,7 @@ def eval_tasks() -> None:
     """List evaluation tasks (without running)."""
     from milyonus.evaluation.tasks import TASKS
 
-    for t in TASKS:
-        console.print(f"[{PALETTE['cyan_400']}]{t.category}[/] · [bold]{t.id}[/]: {t.prompt}")
+    for task in TASKS:
+        console.print(
+            f"[{PALETTE['cyan_400']}]{task.category}[/] · [bold]{task.id}[/]: {task.prompt}"
+        )
