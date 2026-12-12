@@ -42,12 +42,14 @@ class Scheduler:
         store: CronStore | None = None,
         deliver: Deliver | None = None,
         poll_seconds: float = 30.0,
+        sandbox_backend: str = "local",
     ) -> None:
         self.provider = provider
         self.workspace = workspace
         self.store = store or CronStore()
         self.deliver = deliver or _default_deliver
         self.poll_seconds = poll_seconds
+        self.sandbox_backend = sandbox_backend
 
     async def tick(self, now: float | None = None) -> list[str]:
         """Run all due tasks once. Returns the ids that ran."""
@@ -55,7 +57,10 @@ class Scheduler:
         for task in self.store.due(now):
             _log.info("running due task %s (%s)", task.id, task.name)
             answer, trace, denied = await run_scheduled_task(
-                task, provider=self.provider, workspace=self.workspace
+                task,
+                provider=self.provider,
+                workspace=self.workspace,
+                sandbox_backend=self.sandbox_backend,
             )
             await self.deliver(task, answer, trace, denied)
             self.store.mark_ran(task.id)

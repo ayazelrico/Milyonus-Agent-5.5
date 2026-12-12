@@ -38,7 +38,7 @@ async def run_task(task: Task, *, provider=None, max_iterations: int = 12) -> Ru
         reg = ToolRegistry()
         for t in make_fs_tools(ws):
             reg.register(t)
-        reg.register(make_shell_tool(ws))
+        reg.register(make_shell_tool(ws, sandbox_backend=cfg.security.sandbox_backend))
 
         tracer = Tracer(task_id=task.id, model=provider.model)
         loop = AgentLoop(

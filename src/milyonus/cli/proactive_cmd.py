@@ -48,7 +48,11 @@ def proactive_start(
             console.print(f"[{PALETTE['warn']}]denied (safe-only): {', '.join(denied)}[/]")
 
     sched = Scheduler(
-        provider, workspace=Path(workspace).resolve(), deliver=deliver, poll_seconds=poll
+        provider,
+        workspace=Path(workspace).resolve(),
+        deliver=deliver,
+        poll_seconds=poll,
+        sandbox_backend=cfg.security.sandbox_backend,
     )
     console.print(
         f"[bold {PALETTE['cyan_400']}]{GLYPH} Scheduler[/] "

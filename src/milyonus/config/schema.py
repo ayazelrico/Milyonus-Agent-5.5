@@ -93,6 +93,10 @@ class MemoryConfig(_Strict):
 class SecurityConfig(_Strict):
     """Fields here gate irreversible/outward actions. Treat changes as sensitive."""
 
+    # local: run_shell on the host (default).
+    # docker: one-shot python:3.12-slim container; refused if docker or the
+    # image is missing (the command is not run on the host).
+    # ssh, modal, daytona: accepted here and refused by run_shell.
     sandbox_backend: Literal["local", "docker", "ssh", "modal", "daytona"] = "local"
     # Gateway default is deny. Turning this on prints a loud startup warning.
     gateway_allow_all_users: bool = False
