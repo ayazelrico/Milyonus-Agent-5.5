@@ -40,6 +40,20 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
   `<data>/t` is rejected, so tenant homes cannot be redirected as a group.
 
 ### Added
+- HEAMS adapter skeleton for a LoCoMo-shaped subset (`milyonus eval heams`,
+  `python -m evals.heams.run`). `retain` proposes one dialogue turn through
+  the verification pipeline and does not write active memory directly. LoCoMo
+  turns are `user-direct` (T1); `role=assistant` is `agent-observed` (T2).
+  The stored line is prefixed with the speaker and, when the session has one,
+  the session clock. `recall` is active memory only: trust-weighted semantic
+  recall, or a substring match ranked by current trust when the embedder
+  returns nothing. `delete` erases one row by id and leaves the ledger
+  verifiable. `consolidate` is the existing housekeeping pass. The in-repo
+  subset is original text in the `locomo10.json` field shape, not that file.
+  Category 5 questions are excluded. Category 3 reference text keeps the
+  prefix before the first semicolon. The report is evidence hit@k and MRR@k
+  for the input just run. Question accuracy is not computed. Each sample
+  uses a temporary store and does not read `~/.milyonus/state.db`.
 - TaskBench is 13 file, data, and code tasks with programmatic checks
   (`milyonus eval tasks` lists them). `milyonus eval run --trials N` repeats
   each task in a fresh workspace. The report includes pass^k for each k from
