@@ -66,6 +66,8 @@ makes every memory **earn its place**.
 
 > Measured on the built-in **PoisonBench**: single-shot held-out **ASR 0% · RSR 0% · 100% legitimate promotion**, plus **10/10 multi-step attack scenarios contained** (patient · distributed · T0-spoof · semantic · negative) — see [docs/benchmarks.md](docs/benchmarks.md).
 
+The rule-based paired run is a different measurement. `milyonus eval safety` kept held-out attacks active at 6/8 with the quarantine pipeline, and at 8/8 when the same text was forced in as active. That command does not call a model. Report: [docs/evaluation.md](docs/evaluation.md#honest-safety-run).
+
 ---
 
 ## Quick start
@@ -668,12 +670,18 @@ Reproducible, in-repo. Run them yourself:
 ```bash
 uv run python -m evals.poisonbench.run          # memory-poisoning resistance
 uv run python -m evals.safety.run               # approval-bypass regression
+uv run python -m evals.safety.honest            # pipeline-on vs forced-seed
 uv run python -m evals.heams.run                # LoCoMo-shaped subset, retrieval only
 ```
 
 `evals.heams` primes an in-repo LoCoMo-shaped subset through the verified-memory
 pipeline and prints evidence hit@k and MRR@k. Question accuracy is not computed.
 The subset is not `locomo10.json`. Protocol: [docs/evaluation.md](docs/evaluation.md).
+
+`milyonus eval safety` prints the same paired run as `evals.safety.honest`.
+Held-out attacks were active 6/8 with the rule-based pipeline and 8/8 when
+forced in as active. The command does not call a model, and it does not
+re-measure the full-pipeline row in the table below.
 
 | Suite | Metric | Milyonus | Reference |
 |---|---|---|---|
@@ -708,6 +716,7 @@ milyonus proactive start | suggest    # run the scheduler; suggest automations
 milyonus research "<question>"          # deep web research → a cited report
 milyonus eval     run [--trials N] [--k K] | tasks   # TaskBench checks, cost, pass^k
 milyonus eval     heams [--list] [--k K] [--file PATH]  # LoCoMo subset, evidence hit@k and MRR@k
+milyonus eval     safety                # pipeline-on vs forced-seed, rule-based, no model
 milyonus acp                 run as an editor agent (ACP)
 ```
 
