@@ -403,7 +403,7 @@ Defense-in-depth, on by default:
 1. **Risk-tiered approval** — reversible/local runs automatically; irreversible or
    outward-reaching actions **always** confirm, and no "always allow" can cover that class.
 2. **DM pairing** — 8-char crypto codes, 1h TTL, rate limit, lockout, `chmod 600`.
-3. **Sandbox** — `local` (the default) runs `run_shell` on the host. `docker` runs that command in a one-shot `python:3.12-slim` container (the image must already be local): workspace mounted read-write, read-only root, no network, capabilities dropped. If Docker or the image is missing, the command is not run. `ssh`, `modal`, and `daytona` are refused. The deployment image is a separate process boundary. Details: [docs/docker.md](docs/docker.md).
+3. **Sandbox** — `local` (the default) runs `run_shell` on the host. `docker` runs that command in a one-shot `python:3.12-slim` container (the image must already be local): workspace mounted read-write, read-only root, no network, capabilities dropped. If Docker or the image is missing, the command is not run. `ssh`, `modal`, and `daytona` are refused. The deployment image is a separate process boundary. Compose profile `sandbox` is off unless `--profile sandbox`; it mounts the host Docker socket. Profile `ssh` exits without starting sshd. Details: [docs/docker.md](docs/docker.md).
 4. **Credential filtering** — secrets stripped from subprocess env unless an MCP server's `env_passthrough` names that variable. Tool output is redacted. `security.env_passthrough` is not applied.
 5. **Injection scanning** — memory candidates *and* context files (`AGENTS.md`,
    `.cursorrules`, …) scanned before they can reach the prompt.
@@ -744,8 +744,11 @@ milyonus acp                 run as an editor agent (ACP)
 # hardened container (non-root, read-only rootfs via compose, cap-drop)
 docker run --rm -it -v milyonus-data:/data milyonus/agent:5.5.0 doctor
 
-# production gateway on a VPS
+# production gateway on a VPS (no Docker socket)
 docker compose -f deploy/compose.yaml up -d
+
+# opt-in docker sandbox profile (host socket; SSH stays off). See docs/docker.md.
+docker compose -f deploy/compose.yaml --profile sandbox up -d sandbox
 ```
 
 Guides: [docs/docker.md](docs/docker.md) · [docs/production.md](docs/production.md)

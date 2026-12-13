@@ -35,3 +35,38 @@ HEALTHCHECK --interval=1m --timeout=10s --start-period=10s --retries=3 \
 
 ENTRYPOINT ["milyonus"]
 CMD ["--help"]
+
+# Opt-in image for the compose `sandbox` profile. The published image is the
+# runtime stage above: this stage is built only with `--target sandbox`.
+# The client is the static `docker` binary. The tarball's daemon is not
+# installed. Checksums are for docker-29.9.3.tgz from download.docker.com.
+FROM runtime AS sandbox-cli
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+ARG TARGETARCH
+ARG DOCKER_CLI_VERSION=29.9.3
+RUN set -eu; \
+    arch="${TARGETARCH:-}"; \
+    if [ -z "$arch" ]; then arch="$(uname -m)"; fi; \
+    case "$arch" in \
+      amd64|x86_64) darch=x86_64; sum=3fb5d1f13014c18cc54945bc177c58a9056a482dada031e17d12cf2e6922c973 ;; \
+      arm64|aarch64) darch=aarch64; sum=1b27fd739378ef938401e81ce5afb73b7ad7432d4f598814a9ff5f826bb464d2 ;; \
+      *) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/docker.tgz \
+      "https://download.docker.com/linux/static/stable/${darch}/docker-${DOCKER_CLI_VERSION}.tgz"; \
+    echo "${sum}  /tmp/docker.tgz" | sha256sum -c -; \
+    tar -xzf /tmp/docker.tgz -C /tmp docker/docker; \
+    install -m 0755 /tmp/docker/docker /usr/local/bin/docker; \
+    rm -rf /tmp/docker.tgz /tmp/docker
+
+FROM runtime AS sandbox
+USER root
+COPY --from=sandbox-cli /usr/local/bin/docker /usr/local/bin/docker
+USER milyonus
+
+# `docker build` without `--target` uses the last stage. Repeating runtime
+# here keeps milyonus/agent free of the docker client.
+FROM runtime

@@ -1,16 +1,31 @@
 # Milyonus Agent — hardened compose deployment.
+#
+# `docker compose -f deploy/compose.yaml up -d` starts `milyonus` only.
+# Profile `sandbox` is the Day 14 docker sandbox wired to the host daemon.
+# Profile `ssh` exits; it is not an SSH sandbox and it does not start sshd.
+#
+# Build context `..` is the repo root when this file stays in deploy/.
+# env_file `./milyonus.env` is deploy/milyonus.env (same directory as this file).
+
+x-milyonus:
+  docker_sandbox_profile: sandbox
+  ssh: "off"
+  ssh_sandbox_implemented: false
+  sshd: false
+
 services:
   milyonus:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+      target: runtime
     image: milyonus/agent
     command: ["gateway", "start"]
     env_file:
       - ./milyonus.env         # holds ANTHROPIC_API_KEY, TELEGRAM_BOT_TOKEN, ...
     volumes:
       - milyonus-data:/data
-    # Hardening (PLAN §6 layer 3).
+    # Hardening (PLAN §6 layer 3). No Docker socket on this service.
     read_only: true            # read-only root filesystem
     tmpfs:
       - /tmp:size=64m,noexec,nosuid
@@ -19,6 +34,67 @@ services:
       - no-new-privileges:true
     pids_limit: 256
     restart: unless-stopped
+
+  sandbox:
+    profiles: ["sandbox"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: sandbox
+    image: milyonus/agent:sandbox
+    command:
+      - gateway
+      - start
+      - --workspace
+      - "${MILYONUS_SANDBOX_WORKSPACE:-/var/lib/milyonus/workspace}"
+    env_file:
+      - ./milyonus.env
+    environment:
+      MILYONUS_SANDBOX_BACKEND: docker
+    volumes:
+      - milyonus-data:/data
+      - "${MILYONUS_SANDBOX_WORKSPACE:-/var/lib/milyonus/workspace}:${MILYONUS_SANDBOX_WORKSPACE:-/var/lib/milyonus/workspace}"
+      - "${MILYONUS_DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock"
+    group_add:
+      - "${DOCKER_GID:-999}"
+    # Same hardening as `milyonus`, plus the host socket this profile exists to mount.
+    # `/home/milyonus/.docker` is client config for the CLI, on a noexec tmpfs.
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+      - /home/milyonus/.docker:size=16m,noexec,nosuid,uid=10001,gid=10001
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    restart: unless-stopped
+
+  ssh:
+    profiles: ["ssh"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: runtime
+    image: milyonus/agent
+    entrypoint: ["python", "-c"]
+    command:
+      - |
+        import sys
+        sys.stderr.write(
+            "ssh sandbox is not implemented. This profile does not start sshd, "
+            "does not open a port, and does not run shell commands. "
+            "sandbox_backend ssh is refused.\n"
+        )
+        sys.exit(1)
+    restart: "no"
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    healthcheck:
+      disable: true
 
 volumes:
   milyonus-data:

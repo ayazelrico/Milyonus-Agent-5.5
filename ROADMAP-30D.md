@@ -55,7 +55,7 @@ only, and ticks its box in the same pull request.
 - [x] Day 16 — HEAMS adapter skeleton (LoCoMo or LongMemEval subset, protocol documented).
 - [x] Day 17 — Honest safety run: pipeline-on vs forced-seed; publish methodology.
 - [x] Day 18 — docs/benchmarks.md + comparison update; regression pin.
-- [ ] Day 19 — Docker sandbox profile in compose (SSH optional).
+- [x] Day 19 — Docker sandbox profile in compose (SSH optional).
 - [ ] Day 20 — Nightly digest: consolidate -> channel message (Telegram/Slack).
 - [ ] Day 21 — Temporal facts `valid_from`/`valid_to` + contradiction flag.
 

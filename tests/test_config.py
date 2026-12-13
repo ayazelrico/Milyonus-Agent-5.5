@@ -45,3 +45,39 @@ def test_valid_partial_override(tmp_path):
     cfg = load_config(good)
     assert cfg.provider.model == "claude-sonnet-5"
     assert cfg.provider.name == "anthropic"  # default preserved
+
+
+def test_sandbox_backend_env_overrides_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("MILYONUS_SANDBOX_BACKEND", "docker")
+    path = tmp_path / "config.toml"
+    path.write_text('[security]\nsandbox_backend = "local"\n')
+    assert load_config(path).security.sandbox_backend == "docker"
+
+
+def test_sandbox_backend_empty_env_keeps_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("MILYONUS_SANDBOX_BACKEND", "")
+    path = tmp_path / "config.toml"
+    path.write_text('[security]\nsandbox_backend = "docker"\n')
+    assert load_config(path).security.sandbox_backend == "docker"
+
+
+def test_sandbox_backend_unset_env_keeps_default(tmp_path, monkeypatch):
+    monkeypatch.delenv("MILYONUS_SANDBOX_BACKEND", raising=False)
+    cfg = load_config(tmp_path / "missing.toml")
+    assert cfg.security.sandbox_backend == "local"
+
+
+def test_sandbox_backend_env_accepts_ssh_name(tmp_path, monkeypatch):
+    # Loading ssh does not make run_shell implement it. Refusal is in test_sandbox.
+    monkeypatch.setenv("MILYONUS_SANDBOX_BACKEND", "ssh")
+    assert load_config(tmp_path / "missing.toml").security.sandbox_backend == "ssh"
+
+
+def test_sandbox_backend_env_rejects_unknown_without_echoing_it(tmp_path, monkeypatch):
+    secret = "sk-ant-secretvalue"
+    monkeypatch.setenv("MILYONUS_SANDBOX_BACKEND", secret)
+    with pytest.raises(ConfigError) as caught:
+        load_config(tmp_path / "missing.toml")
+    message = str(caught.value)
+    assert secret not in message
+    assert "local" in message and "docker" in message

@@ -40,6 +40,7 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
   `<data>/t` is rejected, so tenant homes cannot be redirected as a group.
 
 ### Added
+- Compose profile `sandbox` (`docker compose -f deploy/compose.yaml --profile sandbox up -d sandbox`). The service builds Dockerfile target `sandbox` (static Docker 29.9.3 client, no `dockerd`), mounts the host socket at `/var/run/docker.sock`, and adds `DOCKER_GID` (fallback `999`) for uid 10001. It sets `MILYONUS_SANDBOX_BACKEND=docker`, which overrides `security.sandbox_backend` when the variable is a non-empty schema name. An unknown value fails startup and is omitted from the error. The shell workspace is `MILYONUS_SANDBOX_WORKSPACE` (fallback `/var/lib/milyonus/workspace`), bind-mounted at the same absolute path, because `run_shell` passes that path to `docker run -v`. `docker compose up -d` still starts only `milyonus` (runtime image, data volume, no socket). `python:3.12-slim` must already be on the host daemon. Profile `ssh` (`--profile ssh`) prints a refusal and exits 1. It has no sshd, no published port, and no socket. `sandbox_backend` `ssh` is still refused by `run_shell`.
 - Offline benchmark pin (`python -m evals.benchmarks.pin`). The fenced report
   in `docs/benchmarks.md` is what that command prints, and a test fails if a
   rerun differs. It records rule-based PoisonBench rates (test ASR: 6/8 (75.0%)),
