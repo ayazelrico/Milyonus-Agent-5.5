@@ -126,8 +126,14 @@ def test_export_round_trip_session_memory_negative_ledger(tmp_path):
             "verified_at",
             "verdict",
             "confirmations",
+            "valid_from",
+            "valid_to",
+            "contradiction",
             "provenance",
         }
+        assert active["valid_from"] is None
+        assert active["valid_to"] is None
+        assert active["contradiction"] is False
         assert active["content"] == body
         assert active["state"] == "active"
         assert active["trust_tier"] == "T1"

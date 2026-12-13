@@ -210,7 +210,7 @@ print question accuracy.
 - The hashing embedder ranks token overlap. It is not a hosted embedding model.
 - Delete addresses a memory id returned by retain. It does not interpret a
   sentence that asks to forget something.
-- Consolidation does not supersede a contradicted fact. It can flag a pair.
+- Consolidation does not supersede a contradicted fact. It can list a pair. It does not write the stored `contradiction` flag. That flag is set when the pipeline promotes a row whose validity interval overlaps an active row with opposite polarity. The older row stays as it was.
 - Image captions in the LoCoMo turn objects are dropped, so a fact that exists
   only in a caption is not in memory.
 

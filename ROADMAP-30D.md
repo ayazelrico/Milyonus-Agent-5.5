@@ -57,7 +57,7 @@ only, and ticks its box in the same pull request.
 - [x] Day 18 — docs/benchmarks.md + comparison update; regression pin.
 - [x] Day 19 — Docker sandbox profile in compose (SSH optional).
 - [x] Day 20 — Nightly digest: consolidate -> channel message (Telegram/Slack).
-- [ ] Day 21 — Temporal facts `valid_from`/`valid_to` + contradiction flag.
+- [x] Day 21 — Temporal facts `valid_from`/`valid_to` + contradiction flag.
 
 ## Week 4 — Trust Rail visibility
 

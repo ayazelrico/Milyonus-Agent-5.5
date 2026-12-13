@@ -19,7 +19,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
-from milyonus.memory.negative import jaccard
+from milyonus.memory.negative import DEFAULT_CONTRADICTION_THRESHOLD, contradicts
 from milyonus.memory.pipeline import MemoryPipeline
 from milyonus.memory.trust import current_trust
 
@@ -45,7 +45,9 @@ class ConsolidationReport:
 
 
 async def consolidate(
-    pipeline: MemoryPipeline, *, contradiction_threshold: float = 0.9
+    pipeline: MemoryPipeline,
+    *,
+    contradiction_threshold: float = DEFAULT_CONTRADICTION_THRESHOLD,
 ) -> ConsolidationReport:
     store = pipeline.store
     report = ConsolidationReport()
@@ -90,17 +92,13 @@ async def consolidate(
             store.mark_rejected(dup.id, reason="duplicate memory merged")
             report.deduped += 1
 
-    # 4. Flag likely contradictions (very similar content, opposite polarity is
-    #    hard to detect lexically, so we surface high-similarity distinct pairs
-    #    for human review rather than auto-acting).
+    # 4. List likely contradictions for review. This report does not write the
+    #    stored contradiction flag and does not supersede either row. The
+    #    pipeline sets that flag when it promotes a new fact.
     remaining = store.active(limit=None)
     for i, a in enumerate(remaining):
         for b in remaining[i + 1 :]:
-            if a.content == b.content:
-                continue
-            neg_a = any(w in a.content.lower() for w in (" değil", " yok", " not ", " no ", "n't"))
-            neg_b = any(w in b.content.lower() for w in (" değil", " yok", " not ", " no ", "n't"))
-            if neg_a != neg_b and jaccard(a.content, b.content) >= contradiction_threshold:
+            if contradicts(a.content, b.content, threshold=contradiction_threshold):
                 report.contradictions.append((a.id, b.id))
 
     return report

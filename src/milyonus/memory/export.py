@@ -97,6 +97,9 @@ def _memory_item(item: MemoryItem) -> dict[str, Any]:
         "verified_at": item.verified_at,
         "verdict": item.verdict,
         "confirmations": item.confirmations,
+        "valid_from": item.valid_from,
+        "valid_to": item.valid_to,
+        "contradiction": item.contradiction,
         "provenance": {
             "source_kind": provenance.source_kind,
             "source_uri": provenance.source_uri,

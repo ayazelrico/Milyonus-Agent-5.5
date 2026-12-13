@@ -166,6 +166,11 @@ def memory_why(item_id: str) -> None:
         f"reaffirmed {m.reaffirm_count}×)"
     )
     console.print(f"  sensitiv.: {m.sensitivity}")
+    start = m.created_at if m.valid_from is None else m.valid_from
+    start_src = "recorded" if m.valid_from is not None else "created_at"
+    end = "open" if m.valid_to is None else str(m.valid_to)
+    console.print(f"  valid    : {start} ({start_src}) .. {end}")
+    console.print(f"  contradiction: {'yes' if m.contradiction else 'no'}")
 
 
 @memory_app.command("diff")

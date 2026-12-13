@@ -25,7 +25,7 @@ server implements today:
 | `user_recall` | The same ranking for one provenance actor. `user` is required and matched exactly; it does not default, and omitting it does not mean every actor. Another actor's rows are omitted. Semantic recall when the embedder returns hits for that actor; otherwise substring. Default limit is `vector_recall_k`. Does not reindex and does not write. |
 | `why` | Provenance and ledger rows for one memory id, any state, and whether the hash chain verifies. |
 | `pending` | Items in quarantine (`state=pending`). |
-| `propose` | One candidate through the verification pipeline. The tool does not insert an active row itself. |
+| `propose` | One candidate through the verification pipeline. The tool does not insert an active row itself. Optional `valid_from` and `valid_to` are finite unix timestamps. A non-number writes nothing. An inverted pair is rejected and not promoted. The result includes `contradiction`, which the pipeline sets on the new row only. |
 | `revoke_preview` | Dry-run of cascade revoke for a source URI. Does not change memory or the ledger. |
 
 `search`, `user_recall`, `why`, `pending`, and `revoke_preview` do not write.

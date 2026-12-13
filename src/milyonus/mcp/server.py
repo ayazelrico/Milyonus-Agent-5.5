@@ -18,7 +18,9 @@ Tools:
                     whether the hash chain still verifies.
   pending         — items in quarantine (`state=pending`).
   propose         — one candidate through the verification pipeline. Never
-                    inserts an active row itself.
+                    inserts an active row itself. Optional valid_from and
+                    valid_to are unix timestamps. A promotion may set
+                    contradiction on that new row.
   revoke_preview  — dry-run of cascade revoke. Does not change memory.
 
 Resources (read-only JSON documents; no templates; no subscription):
@@ -49,7 +51,7 @@ import time
 from typing import Any, cast
 
 from milyonus.config.schema import MemoryConfig
-from milyonus.memory.model import MemoryItem, MemoryState, SourceKind
+from milyonus.memory.model import MemoryItem, MemoryState, SourceKind, finite_timestamp
 from milyonus.memory.pipeline import MemoryPipeline
 from milyonus.memory.semantic import SemanticMemory
 from milyonus.memory.store import MemoryStore, ledger_detail
@@ -83,7 +85,9 @@ DATA_FENCE = (
 
 # Caller-chosen tiers are not a propose input. The pipeline maps source kind
 # to a tier. `operator` is T0 and is not a pipeline path.
-_PROPOSE_KEYS = frozenset({"content", "source_kind", "source_uri", "actor"})
+_PROPOSE_KEYS = frozenset(
+    {"content", "source_kind", "source_uri", "actor", "valid_from", "valid_to"}
+)
 _PROPOSE_SOURCES = frozenset(
     {"user-direct", "agent-observed", "third-party", "subagent", "unknown"}
 )
@@ -297,7 +301,14 @@ def _tool_specs() -> list[dict[str, Any]]:
                 "approves. third-party (T3) stays pending until the configured "
                 "confirmation count is met. subagent and unknown (T4) are not "
                 "auto-promoted. Failed verification rejects the candidate. "
-                "operator is refused. This tool never inserts an active row itself."
+                "operator is refused. Optional valid_from and valid_to are finite "
+                "unix timestamps. If both are set and valid_from is not strictly "
+                "earlier than valid_to, the candidate is rejected and not "
+                "promoted. After a promotion, contradiction on the new row is "
+                "true when its interval overlaps another active row and the "
+                "texts have opposite polarity at Jaccard 0.9. The older row is "
+                "not changed. This tool never inserts an active row itself and "
+                "does not accept a contradiction argument."
             ),
             "inputSchema": {
                 "type": "object",
@@ -305,6 +316,19 @@ def _tool_specs() -> list[dict[str, Any]]:
                     "content": {
                         "type": "string",
                         "description": "The candidate fact. Empty text is rejected.",
+                    },
+                    "valid_from": {
+                        "type": "number",
+                        "description": (
+                            "Unix time the fact starts. Omit to leave the bound "
+                            "unset. Comparison then uses created_at."
+                        ),
+                    },
+                    "valid_to": {
+                        "type": "number",
+                        "description": (
+                            "Unix time the fact ends, exclusive. Omit to leave the end unset."
+                        ),
                     },
                     "source_kind": {
                         "type": "string",
@@ -597,6 +621,9 @@ class MemoryMCPServer:
                 "created_at": item.created_at,
                 "evidence_hash": item.evidence_hash,
                 "sensitivity": item.sensitivity,
+                "valid_from": item.valid_from,
+                "valid_to": item.valid_to,
+                "contradiction": item.contradiction,
             }
             for item in self.store.by_state("pending", limit=limit)
         ]
@@ -633,12 +660,20 @@ class MemoryMCPServer:
             )
         source_uri = _optional_str(arguments.get("source_uri"), "source_uri")
         actor = _optional_str(arguments.get("actor"), "actor")
+        try:
+            valid_from = finite_timestamp(arguments.get("valid_from"), "valid_from")
+            valid_to = finite_timestamp(arguments.get("valid_to"), "valid_to")
+        except (TypeError, ValueError) as exc:
+            raise _ToolError("invalid_params", str(exc)) from exc
         # Do not pass tier=. A caller-chosen tier would skip the source map.
+        # contradiction is not an argument; the pipeline sets it after promote.
         mid = self.pipeline.propose(
             content,
             source_kind=cast(SourceKind, source_kind),
             source_uri=source_uri,
             actor=actor,
+            valid_from=valid_from,
+            valid_to=valid_to,
         )
         state = await self.pipeline.process_one(mid)
         item = self.store.get(mid)
@@ -653,6 +688,9 @@ class MemoryMCPServer:
             "actor": item.provenance.actor,
             "verdict": item.verdict,
             "confirmations": item.confirmations,
+            "valid_from": item.valid_from,
+            "valid_to": item.valid_to,
+            "contradiction": item.contradiction,
         }
 
     def _revoke_preview(self, arguments: dict) -> dict[str, Any]:
@@ -838,6 +876,14 @@ def _trust(item: MemoryItem, now: float, config: MemoryConfig) -> float:
     )
 
 
+def _fact_bounds(item: MemoryItem) -> dict[str, Any]:
+    return {
+        "valid_from": item.valid_from,
+        "valid_to": item.valid_to,
+        "contradiction": item.contradiction,
+    }
+
+
 def _semantic_hit(item: MemoryItem, cosine: float, trust: float, score: float) -> dict[str, Any]:
     return {
         "id": item.id,
@@ -847,6 +893,7 @@ def _semantic_hit(item: MemoryItem, cosine: float, trust: float, score: float) -
         "trust": trust,
         "cosine": cosine,
         "score": score,
+        **_fact_bounds(item),
     }
 
 
@@ -857,6 +904,7 @@ def _substring_hit(item: MemoryItem, trust: float) -> dict[str, Any]:
         "trust_tier": item.trust_tier,
         "source_kind": item.provenance.source_kind,
         "trust": trust,
+        **_fact_bounds(item),
     }
 
 
@@ -879,6 +927,7 @@ def _item_record(item: MemoryItem, trust: float) -> dict[str, Any]:
         "last_reaffirmed_at": item.last_reaffirmed_at,
         "reaffirm_count": item.reaffirm_count,
         "sensitivity": item.sensitivity,
+        **_fact_bounds(item),
         "provenance": {
             "source_kind": provenance.source_kind,
             "source_uri": provenance.source_uri,
