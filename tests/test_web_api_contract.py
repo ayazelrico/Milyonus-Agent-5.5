@@ -1,8 +1,8 @@
 """docs/web-api.md stays the local contract.
 
-Day 23 serves the listener and the session routes. The file must keep the
-later routes, SSE names, and approval rules, and it must not describe those
-as shipped.
+Day 24 serves the listener, the session routes, and the turn stream. The file
+must keep the later routes, SSE names, and approval rules, and it must not
+describe the approvals or memory routes as shipped.
 """
 
 from __future__ import annotations
@@ -16,15 +16,17 @@ def _contract() -> str:
     return (_ROOT / "docs" / "web-api.md").read_text(encoding="utf-8")
 
 
-def test_web_api_doc_marks_day_23_and_leaves_the_rest_unimplemented():
+def test_web_api_doc_marks_day_24_and_leaves_the_rest_unimplemented():
     text = _contract()
     assert text.startswith("# Local web API contract\n")
     assert "**Status: contract**" in text
     assert "`milyonus web` is the loopback listener." in text
-    assert "Days 24–28 are not implemented" in text
+    assert "Days 25–28 are not implemented" in text
     assert "no approvals route" in text
     assert "no memory route" in text
-    assert "`AgentLoop` does not emit server-sent events." in text
+    assert "does not accept a decision" in text
+    assert "`POST /v1/sessions/{id}/stream`" in text or "`GET /v1/sessions/{id}/stream`" in text
+    assert "`AgentLoop` does not emit server-sent events." not in text
     assert "There is no `milyonus web` command" not in text
 
 
@@ -80,22 +82,25 @@ def test_web_api_binding_is_loopback_only():
     assert "never `*`" in text
 
 
-def test_readme_describes_only_the_session_api():
+def test_readme_describes_the_session_and_stream_api():
     readme = (_ROOT / "README.md").read_text(encoding="utf-8")
     section = readme.split("## ✦ Local session API", 1)[1].split("\n## ", 1)[0]
     assert "milyonus web" in section
     assert "127.0.0.1" in section
     assert "8766" in section
     assert "/v1/sessions" in section
-    assert "does not run a turn" in section
+    assert "/v1/sessions/{id}/messages" in section
+    assert "/v1/sessions/{id}/stream" in section
+    assert "/v1/sessions/{id}/cancel" in section
+    assert "text/event-stream" in section
+    assert "does not run a turn" not in section
     assert "/v1/approvals" not in section
     assert "/v1/memory" not in section
-    assert "text/event-stream" not in section
-    assert "server-sent" not in section.casefold()
 
 
-def test_day_23_box_is_ticked_and_day_24_is_not():
+def test_day_24_box_is_ticked_and_day_25_is_not():
     roadmap = (_ROOT / "ROADMAP-30D.md").read_text(encoding="utf-8")
     assert "- [x] Day 22 — Freeze `docs/web-api.md` contract (PLAN-WEB W0)." in roadmap
     assert "- [x] Day 23 — `milyonus web` FastAPI skeleton + session list (local)." in roadmap
-    assert "- [ ] Day 24 — SSE streaming from AgentLoop." in roadmap
+    assert "- [x] Day 24 — SSE streaming from AgentLoop." in roadmap
+    assert "- [ ] Day 25 — Approvals API (id-bound, TTL=deny, single-use)." in roadmap

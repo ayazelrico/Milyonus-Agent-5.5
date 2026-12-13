@@ -1,9 +1,14 @@
-"""FastAPI app for the local session API.
+"""FastAPI app for the local session API and one streamed turn per session.
 
-Day 23 routes only: ``GET`` and ``POST /v1/sessions``, ``GET /v1/sessions/{id}``.
+Routes: ``GET`` and ``POST /v1/sessions``, ``GET /v1/sessions/{id}``,
+``POST /v1/sessions/{id}/messages``, ``GET /v1/sessions/{id}/stream``, and
+``POST /v1/sessions/{id}/cancel``. The approvals route and the memory routes
+are not registered.
+
 The session store is opened in the lifespan, on the thread that serves
-requests, and closed when that process stops. Routes call it directly on that
-thread. One worker. The connection is not handed to a thread pool.
+requests, and closed when that process stops. One worker. The connection is
+not handed to a thread pool. The event stream is an ASGI response: the gate
+does not buffer the body.
 
 Host, origin, and bearer checks use the memory MCP HTTP helpers. A failed
 check does not run the route. Error bodies are ``{"error", "message"}`` and
@@ -12,17 +17,20 @@ do not copy the bearer token, ``Host``, or ``Origin``.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import sqlite3
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.responses import Response
+from starlette.responses import Response, StreamingResponse
 
 from milyonus.core.store import SessionRow, SessionStore
 from milyonus.mcp.http_server import (
@@ -32,6 +40,8 @@ from milyonus.mcp.http_server import (
     tokens_match,
 )
 from milyonus.web.runtime import WebBindError, check_token
+from milyonus.web.sse import format_sse
+from milyonus.web.turns import TurnAccepted, TurnBusy, TurnRunner, TurnUnavailable
 
 _JSON = "application/json; charset=utf-8"
 _MAX_TITLE = 200
@@ -54,6 +64,14 @@ _MSG_MEDIA = "content type is not json"
 _MSG_METHOD = "method not allowed"
 _MSG_DUP = "duplicated header"
 _MSG_INTERNAL = "internal error"
+_MSG_TURN_ACTIVE = "a turn is already running"
+_MSG_NOT_RUNNING = "turn is not running"
+_MSG_NO_TURN = "no such turn"
+_CURSOR = re.compile(r"^[0-9]+$")
+_CURSOR_MAX = 2**63 - 1
+_MESSAGES = re.compile(r"^/v1/sessions/([^/]+)/messages$")
+_STREAM = re.compile(r"^/v1/sessions/([^/]+)/stream$")
+_CANCEL = re.compile(r"^/v1/sessions/([^/]+)/cancel$")
 
 
 class _DupHeader(Exception):
@@ -99,10 +117,12 @@ def _is_json_content_type(value: str | None) -> bool:
 
 
 def _route_methods(path: str) -> str | None:
-    """Methods a Day 23 route actually implements, without ``OPTIONS``."""
+    """Methods a route actually implements, without ``OPTIONS``."""
     if path == "/v1/sessions":
         return "GET, POST"
-    if _SESSION_ITEM.match(path):
+    if _MESSAGES.match(path) or _CANCEL.match(path):
+        return "POST"
+    if _STREAM.match(path) or _SESSION_ITEM.match(path):
         return "GET"
     return None
 
@@ -147,6 +167,22 @@ def _public_message(row: sqlite3.Row) -> dict[str, Any]:
         "tool_json": row["tool_json"],
         "created_at": row["created_at"],
     }
+
+
+def _parse_cursor(raw: str) -> int | None:
+    if _CURSOR.fullmatch(raw) is None:
+        return None
+    value = int(raw)
+    if value > _CURSOR_MAX:
+        return None
+    return value
+
+
+def _runner(request: Request) -> TurnRunner:
+    runner = request.app.state.runner
+    if not isinstance(runner, TurnRunner):
+        raise RuntimeError("turn runner is not open")
+    return runner
 
 
 def _store(request: Request) -> SessionStore:
@@ -203,6 +239,9 @@ async def _create_session(request: Request) -> Response:
     if title_error is not None:
         return title_error
     sid = _store(request).create_session("web", user_ref="local", title=title)
+    runner = request.app.state.runner
+    if isinstance(runner, TurnRunner):
+        runner.note_session(sid)
     return _json_response(201, {"id": sid})
 
 
@@ -217,6 +256,154 @@ async def _read_session(request: Request, session_id: str) -> Response:
     payload = _public_session(row)
     payload["messages"] = [_public_message(message) for message in store.history(row.id)]
     return _json_response(200, payload)
+
+
+def _web_session(request: Request, session_id: str) -> Response | None:
+    row = _store(request).get_session(session_id)
+    if row is None or row.channel != "web":
+        return _error(404, "not_found", _MSG_NO_SESSION)
+    return None
+
+
+async def _read_object(request: Request) -> tuple[dict[str, Any] | None, Response | None]:
+    raw = await request.body()
+    try:
+        parsed = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return None, _error(400, "invalid_json", _MSG_INVALID_JSON)
+    if not isinstance(parsed, dict):
+        return None, _error(400, "invalid_json", _MSG_INVALID_JSON)
+    return parsed, None
+
+
+def _message_text(body: dict[str, Any]) -> tuple[str | None, Response | None]:
+    if any(key != "text" for key in body):
+        return None, _error(400, "unknown_field", _MSG_UNKNOWN_FIELD)
+    value = body.get("text")
+    if not isinstance(value, str) or value.strip() == "":
+        return None, _error(400, "invalid_field", _MSG_INVALID_FIELD)
+    return value.strip(), None
+
+
+def _cancel_id(body: dict[str, Any]) -> tuple[str | None, Response | None]:
+    if any(key != "turn_id" for key in body):
+        return None, _error(400, "unknown_field", _MSG_UNKNOWN_FIELD)
+    value = body.get("turn_id")
+    if not isinstance(value, str) or value.strip() == "":
+        return None, _error(400, "invalid_field", _MSG_INVALID_FIELD)
+    return value, None
+
+
+def _stream_cursor(request: Request) -> tuple[int | None, Response | None]:
+    bad = _unknown_query(request, frozenset({"from"}))
+    if bad is not None:
+        return None, bad
+    headers = request.headers.getlist("last-event-id")
+    if len(headers) > 1:
+        return None, _error(400, "invalid_field", _MSG_DUP)
+    if len(headers) == 1:
+        parsed = _parse_cursor(headers[0])
+        if parsed is None:
+            return None, _error(400, "invalid_field", _MSG_INVALID_FIELD)
+        return parsed, None
+    values = request.query_params.getlist("from")
+    if not values:
+        return 0, None
+    parsed = _parse_cursor(values[0])
+    if parsed is None:
+        return None, _error(400, "invalid_field", _MSG_INVALID_FIELD)
+    return parsed, None
+
+
+async def _post_message(request: Request, session_id: str) -> Response:
+    bad = _unknown_query(request, frozenset())
+    if bad is not None:
+        return bad
+    missing = _web_session(request, session_id)
+    if missing is not None:
+        return missing
+    body, body_error = await _read_object(request)
+    if body_error is not None:
+        return body_error
+    assert body is not None
+    text, text_error = _message_text(body)
+    if text_error is not None:
+        return text_error
+    assert text is not None
+    try:
+        result = _runner(request).start_turn(session_id, text)
+    except TurnUnavailable:
+        return _error(500, "internal", _MSG_INTERNAL)
+    if isinstance(result, TurnBusy):
+        return _json_response(
+            409,
+            {"error": "turn_active", "message": _MSG_TURN_ACTIVE, "turn_id": result.turn_id},
+        )
+    assert isinstance(result, TurnAccepted)
+    return _json_response(202, {"turn_id": result.turn_id})
+
+
+async def _cancel_turn(request: Request, session_id: str) -> Response:
+    bad = _unknown_query(request, frozenset())
+    if bad is not None:
+        return bad
+    missing = _web_session(request, session_id)
+    if missing is not None:
+        return missing
+    body, body_error = await _read_object(request)
+    if body_error is not None:
+        return body_error
+    assert body is not None
+    turn_id, turn_error = _cancel_id(body)
+    if turn_error is not None:
+        return turn_error
+    assert turn_id is not None
+    outcome = _runner(request).cancel_turn(session_id, turn_id)
+    if outcome == "not_found":
+        return _error(404, "not_found", _MSG_NO_TURN)
+    if outcome == "not_running":
+        return _error(409, "not_running", _MSG_NOT_RUNNING)
+    return _json_response(202, {"turn_id": turn_id, "status": "cancelling"})
+
+
+async def _event_stream(runner: TurnRunner, session_id: str, cursor: int) -> AsyncIterator[str]:
+    queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    runner.subscribe(session_id, queue)
+    try:
+        last = cursor
+        cached = runner.events_after(session_id, last)
+        running = runner.is_running(session_id)
+        for event in cached:
+            last = int(event["payload"]["seq"])
+            yield format_sse(event["type"], event["payload"])
+        if not running:
+            return
+        while True:
+            event = await queue.get()
+            seq = int(event["payload"]["seq"])
+            if seq <= last:
+                continue
+            last = seq
+            yield format_sse(event["type"], event["payload"])
+            if event["type"] == "turn.completed":
+                return
+    finally:
+        runner.unsubscribe(session_id, queue)
+
+
+async def _stream(request: Request, session_id: str) -> Response:
+    missing = _web_session(request, session_id)
+    if missing is not None:
+        return missing
+    cursor, cursor_error = _stream_cursor(request)
+    if cursor_error is not None:
+        return cursor_error
+    assert cursor is not None
+    runner = _runner(request)
+    return StreamingResponse(
+        _event_stream(runner, session_id, cursor),
+        media_type="text/event-stream",
+    )
 
 
 def _authorize(request: Request) -> tuple[Response | None, str | None]:
@@ -288,7 +475,13 @@ def _stamp(response: Response, origin: str | None) -> Response:
     return response
 
 
-def create_app(*, token: str, listen_port: int, db_path: Path | None = None) -> FastAPI:
+def create_app(
+    *,
+    token: str,
+    listen_port: int,
+    db_path: Path | None = None,
+    runner: TurnRunner | None = None,
+) -> FastAPI:
     """Build the app. The store opens when the lifespan starts, not here.
 
     ``listen_port`` is the port from ``getsockname`` after a loopback bind.
@@ -308,11 +501,16 @@ def create_app(*, token: str, listen_port: int, db_path: Path | None = None) -> 
     async def lifespan(app: FastAPI):
         store = SessionStore(app.state.db_path)
         app.state.sessions = store
+        active = app.state.runner_seed or TurnRunner()
+        active.bind(store)
+        app.state.runner = active
         try:
             yield
         finally:
+            await active.aclose()
             store.close()
             app.state.sessions = None
+            app.state.runner = None
 
     app = FastAPI(
         title="Milyonus",
@@ -326,22 +524,54 @@ def create_app(*, token: str, listen_port: int, db_path: Path | None = None) -> 
     app.state.listen_port = listen_port
     app.state.db_path = db_path
     app.state.sessions = None
+    app.state.runner_seed = runner
+    app.state.runner = None
 
-    # HTTP middleware, not a raw ASGI wrapper. Day 23 responses are one JSON
-    # body. A later streaming response should not be built on this wrapper.
-    @app.middleware("http")
-    async def gate(request: Request, call_next):  # type: ignore[no-untyped-def]
-        try:
-            blocked, origin = _authorize(request)
-        except _DupHeader:
-            return _stamp(_error(400, "invalid_field", _MSG_DUP), None)
-        if blocked is not None:
-            return _stamp(blocked, origin)
-        try:
-            response = await call_next(request)
-        except Exception:
-            response = _error(500, "internal", _MSG_INTERNAL)
-        return _stamp(response, origin)
+    class _Gate:
+        """Auth gate that stamps headers without buffering a streaming body."""
+
+        def __init__(self, asgi_app: Any) -> None:
+            self.asgi_app = asgi_app
+
+        async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+            if scope["type"] != "http":
+                await self.asgi_app(scope, receive, send)
+                return
+            request = Request(scope, receive)
+            try:
+                blocked, origin = _authorize(request)
+            except _DupHeader:
+                response = _stamp(_error(400, "invalid_field", _MSG_DUP), None)
+                await response(scope, receive, send)
+                return
+            if blocked is not None:
+                await _stamp(blocked, origin)(scope, receive, send)
+                return
+
+            started = False
+
+            async def send_stamped(message: dict[str, Any]) -> None:
+                nonlocal started
+                if message["type"] == "http.response.start":
+                    started = True
+                    headers = MutableHeaders(scope=message)
+                    headers["Cache-Control"] = "no-store"
+                    headers["X-Content-Type-Options"] = "nosniff"
+                    headers["Server"] = "milyonus-web"
+                    if origin is not None:
+                        headers["Access-Control-Allow-Origin"] = origin
+                        headers["Vary"] = "Origin"
+                await send(message)
+
+            try:
+                await self.asgi_app(scope, receive, send_stamped)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                if started:
+                    raise
+                response = _stamp(_error(500, "internal", _MSG_INTERNAL), origin)
+                await response(scope, receive, send)
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException) -> Response:
@@ -377,4 +607,17 @@ def create_app(*, token: str, listen_port: int, db_path: Path | None = None) -> 
     async def read_session(request: Request, session_id: str) -> Response:
         return await _read_session(request, session_id)
 
+    @app.post("/v1/sessions/{session_id}/messages")
+    async def post_message(request: Request, session_id: str) -> Response:
+        return await _post_message(request, session_id)
+
+    @app.post("/v1/sessions/{session_id}/cancel")
+    async def cancel_turn(request: Request, session_id: str) -> Response:
+        return await _cancel_turn(request, session_id)
+
+    @app.get("/v1/sessions/{session_id}/stream")
+    async def stream_session(request: Request, session_id: str) -> Response:
+        return await _stream(request, session_id)
+
+    app.add_middleware(_Gate)
     return app

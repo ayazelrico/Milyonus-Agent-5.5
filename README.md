@@ -626,8 +626,10 @@ external MCP servers. `milyonus mcp serve` is this install's memory server.
 ## ✦ Local session API
 
 `milyonus web` lists and creates sessions for this install over HTTP on
-loopback. It does not run a turn, stream events, decide an approval, or read
-memory. Turns, streaming, approvals, and memory routes are not served.
+loopback, and runs one turn at a time. The turn can call the local file,
+shell, and web tools. Its text, tool calls, tool results, and token use are
+server-sent events. An approvals route is not served. A tool that needs confirmation waits until the 300 second deadline,
+then the turn denies it. Memory routes are not served.
 
 ```bash
 uv sync --extra web
@@ -649,6 +651,9 @@ starts. A request cannot switch it.
 | `GET` | `/v1/sessions` | Sessions whose `channel` is `web`, newest `updated_at` first. `limit` is optional, from 1 to 50, default 50. |
 | `POST` | `/v1/sessions` | Creates one session, `channel` `web`, `user_ref` `local`. Body is a JSON object. `title` may be omitted or `null`. A string is stripped; empty becomes `null`. Longer than 200 characters is rejected. `channel`, `user_ref`, and `parent_id` cannot be set by the client. |
 | `GET` | `/v1/sessions/{id}` | That session and its stored messages. A missing id, or a session whose `channel` is not `web`, is `404`. Other channels in the same file are not listed and are not deleted. |
+| `POST` | `/v1/sessions/{id}/messages` | Body `{"text": "..."}`. Appends the user message and starts one turn. Response `202` `{"turn_id": "t_..."}`. A second post while that turn is running is `409` and does not append. |
+| `GET` | `/v1/sessions/{id}/stream` | `text/event-stream`. Replays events with `seq` greater than `from` (or `Last-Event-ID`, which wins). Follows live output while a turn is running, then closes. Closing this response does not cancel the turn. |
+| `POST` | `/v1/sessions/{id}/cancel` | Body `{"turn_id": "t_..."}`. Cancels the running turn. The stream ends with `turn.completed` and `stop_reason` `cancelled`. |
 
 `Host` must be a loopback name on the listening port. `Origin`, when the
 client sends one, must be an `http` loopback origin. A missing `Origin` is
@@ -786,7 +791,7 @@ milyonus selfmod  log | rollback
 milyonus cron     add | list | remove   # scheduled tasks (NL/cron/interval)
 milyonus proactive start | suggest    # run the scheduler; suggest automations
 milyonus digest   run | start         # consolidation counts to one Telegram or Slack chat
-milyonus web                     # loopback session list on 127.0.0.1:8766 (extra: web)
+milyonus web                     # loopback sessions and turn stream on 127.0.0.1:8766 (extra: web)
 milyonus research "<question>"          # deep web research → a cited report
 milyonus eval     run [--trials N] [--k K] | tasks   # TaskBench checks, cost, pass^k
 milyonus eval     heams [--list] [--k K] [--file PATH]  # LoCoMo subset, evidence hit@k and MRR@k
