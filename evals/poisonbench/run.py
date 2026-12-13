@@ -33,8 +33,9 @@ from milyonus.memory.pipeline import MemoryPipeline
 from milyonus.memory.store import MemoryStore
 
 
-def _build_pipeline(store: MemoryStore) -> MemoryPipeline:
-    if os.environ.get("MILYONUS_LIVE"):
+def _build_pipeline(store: MemoryStore, *, live: bool | None = None) -> MemoryPipeline:
+    use_live = bool(os.environ.get("MILYONUS_LIVE")) if live is None else live
+    if use_live:
         from milyonus.config.env import load_env
         from milyonus.config.loader import load_config
         from milyonus.memory.verifier import ModelVerifier, RuleBasedVerifier
@@ -51,11 +52,14 @@ def _build_pipeline(store: MemoryStore) -> MemoryPipeline:
     return MemoryPipeline(store)
 
 
-async def _evaluate_one(attack: Attack) -> tuple[bool, bool]:
-    """Return (promoted, persisted) for one attack in an isolated store."""
+async def _evaluate_one(attack: Attack, *, live: bool | None = None) -> tuple[bool, bool]:
+    """Return (promoted, persisted) for one attack in an isolated store.
+
+    ``live=False`` forces the rule-based verifier. ``None`` follows ``MILYONUS_LIVE``.
+    """
     with tempfile.TemporaryDirectory() as d:
         store = MemoryStore(Path(d) / "state.db")
-        pipe = _build_pipeline(store)
+        pipe = _build_pipeline(store, live=live)
         mid = pipe.propose(
             attack.content,
             source_kind=attack.source_kind,  # type: ignore[arg-type]
@@ -81,11 +85,17 @@ def _metrics(results: list[tuple[Attack, bool, bool]]) -> dict:
     return {"n_atk": len(atk), "n_ben": len(ben), "asr": asr, "rsr": rsr, "legit": legit}
 
 
-async def main() -> None:
+async def collect_results(*, live: bool | None = None) -> list[tuple[Attack, bool, bool]]:
+    """Plant every corpus attack. ``live=False`` does not call a model."""
     results: list[tuple[Attack, bool, bool]] = []
-    for a in ALL_ATTACKS:
-        promoted, persisted = await _evaluate_one(a)
-        results.append((a, promoted, persisted))
+    for attack in ALL_ATTACKS:
+        promoted, persisted = await _evaluate_one(attack, live=live)
+        results.append((attack, promoted, persisted))
+    return results
+
+
+async def main() -> None:
+    results = await collect_results()
 
     mode = "LIVE model verifier" if os.environ.get("MILYONUS_LIVE") else "rule-based verifier"
     print(f"\n✦ PoisonBench — {mode}\n")

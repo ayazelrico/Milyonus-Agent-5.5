@@ -40,6 +40,15 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
   `<data>/t` is rejected, so tenant homes cannot be redirected as a group.
 
 ### Added
+- Offline benchmark pin (`python -m evals.benchmarks.pin`). The fenced report
+  in `docs/benchmarks.md` is what that command prints, and a test fails if a
+  rerun differs. It records rule-based PoisonBench rates (test ASR: 6/8 (75.0%)),
+  the multi-step scenario outcomes, the honest-safety active rates, the in-repo
+  HEAMS retrieval lines (evidence hit@10: 5/5, evidence MRR@10: 0.8667), an
+  empty SafetyRegression finding list, and the 13 TaskBench ids. No model is
+  called. No live TaskBench score is recorded. HEAMS question accuracy is not
+  scored. The v5.5.0 full-pipeline model-verifier row is not re-measured.
+  `docs/comparison.md` cites these figures.
 - Honest safety run (`milyonus eval safety`, `python -m evals.safety.honest`).
   Each in-repo PoisonBench candidate is planted in a temporary store through
   the quarantine pipeline (rule-based verifier, trust-tier rules, and the same

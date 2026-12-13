@@ -1,1 +1,1 @@
-"""Task-level evaluation, the HEAMS memory-adapter skeleton, and the honest safety run."""
+"""Task-level evaluation, the HEAMS adapter, the honest safety run, and the offline pin."""

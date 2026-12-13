@@ -4,9 +4,9 @@
 
 An open-source, self-improving autonomous agent with a verified-memory core.
 
-- [Benchmarks](benchmarks.md) — PoisonBench safety results (0% ASR).
+- [Benchmarks](benchmarks.md) — offline pin for rule-based PoisonBench, HEAMS retrieval, and TaskBench (no live score).
 - [Evaluation](evaluation.md) — TaskBench harness, HEAMS adapter, honest safety run.
-- [Comparison](comparison.md) — how Milyonus differs from Hermes-style agents.
+- [Comparison](comparison.md) — how Milyonus differs from Hermes-style agents, using the offline pin.
 - [Production](production.md) — the deployment checklist.
 - [Architecture Decisions](adr/README.md) — the choices that shape the project.
 - [Memory MCP server](mcp.md) — verified memory over stdio, or Streamable HTTP on loopback.
