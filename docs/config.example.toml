@@ -16,6 +16,8 @@ rephrase_similarity = 0.86      # negative-memory rephrase-detection threshold
 
 [security]
 sandbox_backend = "local"       # local (host) | docker (fail closed if docker missing). ssh, modal, daytona are refused.
+# MILYONUS_SANDBOX_BACKEND, when set to one of those names, overrides the key above.
+# The compose sandbox profile sets it to docker. Empty or unset leaves this file in charge.
 gateway_allow_all_users = false # NEVER true in production
 # ssrf_protection is always true and cannot be disabled.
 website_blocklist = []

@@ -9,6 +9,7 @@ build/
 .ruff_cache/
 .mypy_cache/
 .env
+milyonus.env
 *.db
 *.db-wal
 *.db-shm
