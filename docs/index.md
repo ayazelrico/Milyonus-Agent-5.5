@@ -10,6 +10,7 @@ An open-source, self-improving autonomous agent with a verified-memory core.
 - [Production](production.md) — the deployment checklist.
 - [Architecture Decisions](adr/README.md) — the choices that shape the project.
 - [Memory MCP server](mcp.md) — verified memory over stdio, or Streamable HTTP on loopback.
+- [Web API contract](web-api.md) — specification for a local loopback surface. No server is implemented.
 
 See the [README](https://github.com/ayazelrico/Milyonus-Agent-5.5) for install and
 quick start.

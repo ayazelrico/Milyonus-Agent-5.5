@@ -61,7 +61,7 @@ only, and ticks its box in the same pull request.
 
 ## Week 4 — Trust Rail visibility
 
-- [ ] Day 22 — Freeze `docs/web-api.md` contract (PLAN-WEB W0).
+- [x] Day 22 — Freeze `docs/web-api.md` contract (PLAN-WEB W0).
 - [ ] Day 23 — `milyonus web` FastAPI skeleton + session list (local).
 - [ ] Day 24 — SSE streaming from AgentLoop.
 - [ ] Day 25 — Approvals API (id-bound, TTL=deny, single-use).

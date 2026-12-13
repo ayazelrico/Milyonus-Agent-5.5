@@ -625,7 +625,7 @@ self-serve MCP server installation · fine-tuning.
 
 W0 is three documents and zero code:
 
-1. `docs/web-api.md` — the frozen contract from §6. Still open (roadmap Day 22).
+1. `docs/web-api.md` — frozen local contract (roadmap Day 22). Specification only; `milyonus web` is not implemented. Hosted routes in §6 that Days 23–28 do not build are listed there as out of this freeze.
 2. `docs/adr/0011-web-tenancy.md` — option A. Accepted.
 3. `docs/adr/0012-web-erasure-vs-ledger.md` — §10. Accepted.
 
