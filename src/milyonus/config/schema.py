@@ -114,6 +114,40 @@ class TelemetryConfig(_Strict):
     enabled: bool = False
 
 
+class DigestConfig(_Strict):
+    """Outbound consolidation summary for one Telegram chat or Slack channel.
+
+    Off unless ``enabled`` is true and ``chat_id`` is set. The bot token is not
+    a field here: Telegram reads ``TELEGRAM_BOT_TOKEN`` and Slack reads
+    ``SLACK_BOT_TOKEN`` from the environment. WhatsApp and Discord are not
+    digest destinations. ``schedule`` uses the cron parser (interval, 5-field
+    cron, or a phrase it already accepts). The default is 21:00 local time.
+    """
+
+    enabled: bool = False
+    channel: Literal["telegram", "slack"] = "telegram"
+    # Telegram chat id or Slack channel id. Required only when enabled.
+    chat_id: str = ""
+    schedule: str = "0 21 * * *"
+
+    @model_validator(mode="after")
+    def _check_digest(self) -> DigestConfig:
+        from milyonus.cron.schedule import ScheduleError, parse_schedule
+
+        self.chat_id = self.chat_id.strip()
+        self.schedule = self.schedule.strip()
+        try:
+            parse_schedule(self.schedule)
+        except ScheduleError:
+            raise ValueError(
+                "digest schedule must be an interval, a 5-field cron expression, "
+                "or a phrase the scheduler already accepts"
+            ) from None
+        if self.enabled and self.chat_id == "":
+            raise ValueError("chat_id is required when digest is enabled")
+        return self
+
+
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}\Z")
 
 
@@ -178,5 +212,6 @@ class MilyonusConfig(_Strict):
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
     security: SecurityConfig = Field(default_factory=SecurityConfig)
     telemetry: TelemetryConfig = Field(default_factory=TelemetryConfig)
+    digest: DigestConfig = Field(default_factory=DigestConfig)
     # External MCP servers to connect at startup. Empty by default (opt-in).
     mcp_servers: list[MCPServerConfig] = Field(default_factory=list)

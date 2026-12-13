@@ -227,6 +227,24 @@ Milyonus then serves newline-delimited JSON-RPC on stdio (initialize / session.n
 as usual. Details: [docs/acp.md](docs/acp.md).
 </details>
 
+### Nightly digest
+
+`milyonus digest run` runs the same consolidation pass as `milyonus memory consolidate` and sends that pass's counts to one chat. The message starts with `Consolidation digest`, then the processed / expired / deduped / demoted / contradiction counts, then one `contradiction: <id> <-> <id>` line per pair the pass flagged. It does not include memory text. It does not call a model. It does not start a webhook or long-poll.
+
+It sends only when `digest.enabled` is true and `digest.chat_id` is non-empty:
+
+```toml
+[digest]
+enabled = true
+channel = "telegram"       # or "slack"
+chat_id = "123456789"      # Telegram chat id, or a Slack channel id
+schedule = "0 21 * * *"    # local time; this is the default (21:00 daily)
+```
+
+`schedule` uses the same parser as `milyonus cron add`. The bot token is not in that file. Telegram reads `TELEGRAM_BOT_TOKEN`. Slack reads `SLACK_BOT_TOKEN`. WhatsApp and Discord are not destinations.
+
+`milyonus digest start` must stay running. It is separate from `milyonus proactive start`, which does not send this message. The first check arms `~/.milyonus/digest.json` and does not send, including when that moment is already inside the scheduled minute. A later check sends one message when the schedule is due. If the process is down across later due times, the next check sends one summary, because consolidation is a pass over current memory, not a backlog of nights. A failed send is retried after 15 minutes. The failure text is not stored and is not printed: an HTTP error can contain the bot token. Consolidation that already committed stays; the retry runs the pass again. `milyonus digest run` sends immediately and does not move this clock.
+
 Full production hardening: [docs/production.md](docs/production.md).
 
 ---
@@ -729,6 +747,7 @@ milyonus gateway  start | pair
 milyonus selfmod  log | rollback
 milyonus cron     add | list | remove   # scheduled tasks (NL/cron/interval)
 milyonus proactive start | suggest    # run the scheduler; suggest automations
+milyonus digest   run | start         # consolidation counts to one Telegram or Slack chat
 milyonus research "<question>"          # deep web research → a cited report
 milyonus eval     run [--trials N] [--k K] | tasks   # TaskBench checks, cost, pass^k
 milyonus eval     heams [--list] [--k K] [--file PATH]  # LoCoMo subset, evidence hit@k and MRR@k
