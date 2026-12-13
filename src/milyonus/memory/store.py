@@ -32,6 +32,7 @@ from milyonus.memory.model import (
     Provenance,
     SourceKind,
     TrustTier,
+    finite_timestamp,
 )
 
 _SCHEMA = """
@@ -60,7 +61,10 @@ CREATE TABLE IF NOT EXISTS memory (
     signature      TEXT,
     key_fingerprint TEXT,
     trust_ceiling  REAL NOT NULL DEFAULT 1.0,
-    sensitivity    TEXT NOT NULL DEFAULT 'normal'
+    sensitivity    TEXT NOT NULL DEFAULT 'normal',
+    valid_from     REAL,
+    valid_to       REAL,
+    contradiction  INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_memory_state ON memory(state);
 CREATE INDEX IF NOT EXISTS idx_memory_source ON memory(source_uri);
@@ -152,7 +156,12 @@ class MemoryStore:
         self._conn.close()
 
     def _migrate(self) -> None:
-        """Add trust-boundary columns to pre-existing memory tables (idempotent)."""
+        """Add columns introduced after the first schema (idempotent).
+
+        Older databases have no ``valid_from``, ``valid_to``, or
+        ``contradiction``. Adding them leaves existing rows with empty bounds
+        and ``contradiction`` 0. This does not rewrite ``memory_ledger``.
+        """
         existing = {r[1] for r in self._conn.execute("PRAGMA table_info(memory)")}
         for col, ddl in (
             ("trust_score", "REAL NOT NULL DEFAULT 1.0"),
@@ -163,6 +172,9 @@ class MemoryStore:
             ("key_fingerprint", "TEXT"),
             ("trust_ceiling", "REAL NOT NULL DEFAULT 1.0"),
             ("sensitivity", "TEXT NOT NULL DEFAULT 'normal'"),
+            ("valid_from", "REAL"),
+            ("valid_to", "REAL"),
+            ("contradiction", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if col not in existing:
                 self._conn.execute(f"ALTER TABLE memory ADD COLUMN {col} {ddl}")
@@ -244,18 +256,29 @@ class MemoryStore:
         trust_tier: TrustTier,
         provenance: Provenance,
         derived_from: str | None = None,
+        valid_from: float | None = None,
+        valid_to: float | None = None,
     ) -> str:
         """Insert a candidate in state='pending'. This is the ONLY insertion
-        path; nothing enters as 'active' (no direct write guarantee)."""
+        path; nothing enters as 'active' (no direct write guarantee).
+
+        ``valid_from`` and ``valid_to`` are optional unix timestamps. They are
+        stored as given (after a finite-number check) and do not promote the
+        row. The ledger detail records a bound only when one was passed, and
+        it does not record the text.
+        """
         from milyonus.memory.trust import classify_sensitivity
 
+        valid_from = finite_timestamp(valid_from, "valid_from")
+        valid_to = finite_timestamp(valid_to, "valid_to")
         mid = f"mem_{uuid.uuid4().hex[:12]}"
         eh = evidence_hash(content, provenance)
         sensitivity = classify_sensitivity(content)
         self._conn.execute(
             "INSERT INTO memory(id,content,trust_tier,state,source_kind,source_uri,"
-            "session_id,turn_id,actor,evidence_hash,created_at,derived_from,sensitivity) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "session_id,turn_id,actor,evidence_hash,created_at,derived_from,sensitivity,"
+            "valid_from,valid_to) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 mid,
                 content,
@@ -270,11 +293,16 @@ class MemoryStore:
                 _now(),
                 derived_from,
                 sensitivity,
+                valid_from,
+                valid_to,
             ),
         )
-        self._ledger_append(
-            "ingest", mid, {"tier": trust_tier, "eh": eh, "sensitivity": sensitivity}
-        )
+        detail: dict = {"tier": trust_tier, "eh": eh, "sensitivity": sensitivity}
+        if valid_from is not None:
+            detail["valid_from"] = valid_from
+        if valid_to is not None:
+            detail["valid_to"] = valid_to
+        self._ledger_append("ingest", mid, detail)
         self._conn.commit()
         return mid
 
@@ -416,8 +444,44 @@ class MemoryStore:
         self._conn.execute("UPDATE memory SET trust_score=? WHERE id=?", (score, item_id))
 
     def mark_rejected(self, item_id: str, *, reason: str) -> None:
-        self._set_state(item_id, "rejected", "reject", {"reason": reason})
+        """Reject a row. The reason is stored on ``verdict`` and in the ledger."""
+        self._conn.execute(
+            "UPDATE memory SET state='rejected', verdict=? WHERE id=?",
+            (reason, item_id),
+        )
+        self._ledger_append("reject", item_id, {"reason": reason})
         self._conn.commit()
+
+    def flag_contradiction(self, item_id: str, *, other_id: str) -> bool:
+        """Mark one active row as contradicting another active row.
+
+        Sets ``contradiction`` and appends ledger action ``contradict`` with
+        detail ``{"other": other_id}``. The detail is that id only. Returns
+        False without a new ledger row when either row is missing or not
+        active, when the ids are equal, or when this pair was already flagged.
+        This does not insert a row and does not change the other row.
+        """
+        if item_id == other_id:
+            return False
+        item = self.get(item_id)
+        other = self.get(other_id)
+        if item is None or other is None:
+            return False
+        if item.state != "active" or other.state != "active":
+            return False
+        if self._contradiction_recorded(item_id, other_id):
+            return False
+        self._conn.execute("UPDATE memory SET contradiction=1 WHERE id=?", (item_id,))
+        self._ledger_append("contradict", item_id, {"other": other_id})
+        self._conn.commit()
+        return True
+
+    def _contradiction_recorded(self, item_id: str, other_id: str) -> bool:
+        rows = self._conn.execute(
+            "SELECT detail FROM memory_ledger WHERE item_id=? AND action='contradict'",
+            (item_id,),
+        ).fetchall()
+        return any(ledger_detail(row["detail"]).get("other") == other_id for row in rows)
 
     def revoke_by_source(self, source_uri: str) -> list[str]:
         """Revoke all items from a source and everything derived from them
@@ -673,6 +737,9 @@ class MemoryStore:
             reaffirm_count=row["reaffirm_count"],
             trust_ceiling=row["trust_ceiling"],
             sensitivity=row["sensitivity"],
+            valid_from=row["valid_from"],
+            valid_to=row["valid_to"],
+            contradiction=bool(row["contradiction"]),
         )
 
     def get(self, item_id: str) -> MemoryItem | None:

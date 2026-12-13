@@ -1652,3 +1652,84 @@ async def test_tool_failure_redacts_secret_shaped_text(tmp_path):
     assert secret not in text
     assert "[REDACTED]" in text
     store.close()
+
+
+_PLAIN = "alpha bravo charlie delta echo foxtrot golf hotel india juliet"
+_NEGATED = "alpha bravo charlie delta echo foxtrot golf hotel india not juliet"
+
+
+async def test_propose_rejects_a_non_numeric_bound_without_writing(tmp_path):
+    server, store = _server(tmp_path)
+    before = _snapshot(store)
+    out = await _drive(
+        server,
+        [
+            _rpc(
+                "tools/call",
+                {
+                    "name": "propose",
+                    "arguments": {"content": _NEGATED, "valid_from": "tomorrow"},
+                },
+            )
+        ],
+    )
+    assert out[0]["result"]["isError"] is True
+    assert _snapshot(store) == before
+
+    flagged = await _drive(
+        server,
+        [
+            _rpc(
+                "tools/call",
+                {"name": "propose", "arguments": {"content": _NEGATED, "contradiction": True}},
+            )
+        ],
+    )
+    assert flagged[0]["result"]["isError"] is True
+    assert _snapshot(store) == before
+
+
+async def test_propose_flags_a_contradiction_only_through_the_pipeline(tmp_path):
+    server, store = _server(tmp_path)
+    older = _active(store, _PLAIN)
+    out = await _drive(
+        server,
+        [
+            _rpc(
+                "tools/call",
+                {
+                    "name": "propose",
+                    "arguments": {
+                        "content": _NEGATED,
+                        "source_kind": "user-direct",
+                        "valid_from": 0,
+                        "valid_to": 4_000_000_000,
+                    },
+                },
+            )
+        ],
+    )
+    body = _payload(out[0])
+    assert "isError" not in out[0]["result"]
+    assert body["state"] == "active"
+    assert body["contradiction"] is True
+    assert body["valid_from"] == 0
+    assert body["valid_to"] == 4_000_000_000
+    assert store.get(older).contradiction is False
+    actions = [row["action"] for row in store.ledger_chain() if row["item_id"] == body["id"]]
+    assert actions == ["ingest", "promote", "contradict"]
+    detail = json.loads(
+        [row for row in store.ledger_chain() if row["action"] == "contradict"][0]["detail"]
+    )
+    assert detail == {"other": older}
+    assert _NEGATED not in json.dumps(detail)
+    assert store.verify_ledger() is True
+
+    found = await _drive(
+        server,
+        [_rpc("tools/call", {"name": "search", "arguments": {"query": "juliet"}}, rid=2)],
+    )
+    hits = {hit["id"]: hit for hit in _payload(found[0])["hits"]}
+    assert hits[body["id"]]["contradiction"] is True
+    assert hits[older]["contradiction"] is False
+    assert hits[body["id"]]["valid_to"] == 4_000_000_000

@@ -11,8 +11,15 @@ from __future__ import annotations
 
 from typing import Any
 
+from milyonus.memory.model import finite_timestamp
 from milyonus.memory.pipeline import MemoryPipeline
 from milyonus.tools.registry import Tool
+
+
+def _bound(args: dict[str, Any], name: str) -> float | None:
+    if name not in args:
+        return None
+    return finite_timestamp(args[name], name)
 
 
 def make_memory_tools(
@@ -31,18 +38,28 @@ def make_memory_tools(
         source = args.get("source_kind", default_source)
         if source not in ("user-direct", "agent-observed"):
             source = default_source  # the agent cannot self-declare third-party trust
+        try:
+            valid_from = _bound(args, "valid_from")
+            valid_to = _bound(args, "valid_to")
+        except (TypeError, ValueError) as exc:
+            return f"rejected: {exc}"
         mid = pipeline.propose(
             content,
             source_kind=source,  # type: ignore[arg-type]
             session_id=session_id,
             actor=user_ref,
+            valid_from=valid_from,
+            valid_to=valid_to,
         )
         state = await pipeline.process_one(mid)
+        item = pipeline.store.get(mid)
         if state == "active":
+            if item is not None and item.contradiction:
+                return f"added to memory (verified, contradiction flagged): {content[:60]}"
             return f"added to memory (verified): {content[:60]}"
         if state == "rejected":
-            item = pipeline.store.get(mid)
-            return f"rejected: {item.verdict or 'verification failed'}"
+            reason = item.verdict if item is not None and item.verdict else "verification failed"
+            return f"rejected: {reason}"
         return "quarantined — awaiting verification/approval"
 
     async def search(args: dict[str, Any]) -> str:
@@ -92,7 +109,10 @@ def make_memory_tools(
             name="memory_propose",
             description=(
                 "Propose a candidate for durable memory. Does not write directly — the "
-                "candidate is quarantined and added only if it passes verification."
+                "candidate is quarantined and added only if it passes verification. "
+                "Optional valid_from and valid_to are unix timestamps. A promoted fact "
+                "that overlaps an active contradiction is flagged; it is not rejected "
+                "for that overlap and the older fact is not rewritten."
             ),
             parameters={
                 "type": "object",
@@ -102,6 +122,18 @@ def make_memory_tools(
                         "type": "string",
                         "enum": ["user-direct", "agent-observed"],
                         "description": "Use 'user-direct' if the user said it directly",
+                    },
+                    "valid_from": {
+                        "type": "number",
+                        "description": (
+                            "Unix time the fact starts. Omit to leave the bound unset."
+                        ),
+                    },
+                    "valid_to": {
+                        "type": "number",
+                        "description": (
+                            "Unix time the fact ends, exclusive. Omit to leave the end unset."
+                        ),
                     },
                 },
                 "required": ["content"],

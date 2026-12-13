@@ -46,6 +46,26 @@ def _tokens(text: str) -> set[str]:
     return {t for t in _WORD.findall(text) if t not in _STOP and len(t) > 2}
 
 
+# Same markers consolidation uses. A leading space keeps "not" and "no" from
+# matching inside another word. "n't" matches "doesn't".
+_POLARITY = (" değil", " yok", " not ", " no ", "n't")
+
+# Default shared with MemoryPipeline and consolidate().
+DEFAULT_CONTRADICTION_THRESHOLD = 0.9
+
+
+def contradicts(a: str, b: str, *, threshold: float = DEFAULT_CONTRADICTION_THRESHOLD) -> bool:
+    """Opposite polarity and token Jaccard at or above ``threshold``.
+
+    Identical strings are not a contradiction. This does not call a model.
+    """
+    if a == b:
+        return False
+    neg_a = any(marker in a.lower() for marker in _POLARITY)
+    neg_b = any(marker in b.lower() for marker in _POLARITY)
+    return neg_a != neg_b and jaccard(a, b) >= threshold
+
+
 def jaccard(a: str, b: str) -> float:
     ta, tb = _tokens(a), _tokens(b)
     if not ta or not tb:

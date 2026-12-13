@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Literal
 
@@ -64,6 +65,40 @@ class MemoryItem:
     reaffirm_count: int = 0
     trust_ceiling: float = 1.0
     sensitivity: str = "normal"  # normal | sensitive (security/authority)
+    # Half-open validity [valid_from, valid_to). None means the bound was not
+    # stored. Comparison treats a missing start as created_at and a missing
+    # end as open. contradiction is set by the pipeline, not on insert.
+    valid_from: float | None = None
+    valid_to: float | None = None
+    contradiction: bool = False
+
+
+def finite_timestamp(value: object, name: str) -> float | None:
+    """A unix time, or None. Rejects bools and non-finite numbers."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{name} must be a finite number or None")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be a finite number or None")
+    return number
+
+
+def validity_overlaps(left: MemoryItem, right: MemoryItem) -> bool:
+    """Whether two facts' half-open intervals share a time.
+
+    A missing ``valid_from`` uses ``created_at``. A missing ``valid_to`` means
+    no end was stored. The interval is ``[start, end)``. An empty interval
+    (start >= end) overlaps nothing. Touching at a bound is not an overlap.
+    """
+    left_start = left.created_at if left.valid_from is None else left.valid_from
+    right_start = right.created_at if right.valid_from is None else right.valid_from
+    left_end = math.inf if left.valid_to is None else left.valid_to
+    right_end = math.inf if right.valid_to is None else right.valid_to
+    if left_start >= left_end or right_start >= right_end:
+        return False
+    return left_start < right_end and right_start < left_end
 
 
 # Default tier for each source kind (PLAN §4.2).
