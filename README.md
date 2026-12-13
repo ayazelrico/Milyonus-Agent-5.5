@@ -623,6 +623,40 @@ external MCP servers. `milyonus mcp serve` is this install's memory server.
 
 ---
 
+## ✦ Local session API
+
+`milyonus web` lists and creates sessions for this install over HTTP on
+loopback. It does not run a turn, stream events, decide an approval, or read
+memory. Turns, streaming, approvals, and memory routes are not served.
+
+```bash
+uv sync --extra web
+milyonus web --token "$MILYONUS_WEB_TOKEN"
+```
+
+The package extra is `web` (`fastapi` and `uvicorn`). The default bind is
+`127.0.0.1` port `8766` (not the memory MCP port `8765`). `--host` accepts
+`localhost`, `127.0.0.0/8`, and `::1`. `0.0.0.0`, `::`, and any other address
+are refused before the process listens. The bound address is checked again.
+The bearer token is `--token` or `MILYONUS_WEB_TOKEN` (the flag wins). It
+must be at least 16 printable ASCII characters with no whitespace. It is not
+printed, and a token in the query string is not accepted. The home is
+`MILYONUS_HOME`, or `~/.milyonus` when that is unset, chosen when the process
+starts. A request cannot switch it.
+
+| Method | Path | Behavior |
+|---|---|---|
+| `GET` | `/v1/sessions` | Sessions whose `channel` is `web`, newest `updated_at` first. `limit` is optional, from 1 to 50, default 50. |
+| `POST` | `/v1/sessions` | Creates one session, `channel` `web`, `user_ref` `local`. Body is a JSON object. `title` may be omitted or `null`. A string is stripped; empty becomes `null`. Longer than 200 characters is rejected. `channel`, `user_ref`, and `parent_id` cannot be set by the client. |
+| `GET` | `/v1/sessions/{id}` | That session and its stored messages. A missing id, or a session whose `channel` is not `web`, is `404`. Other channels in the same file are not listed and are not deleted. |
+
+`Host` must be a loopback name on the listening port. `Origin`, when the
+client sends one, must be an `http` loopback origin. A missing `Origin` is
+allowed. `Access-Control-Allow-Origin` is that origin, never `*`. Every
+`/v1/` request needs `Authorization: Bearer <token>`.
+
+---
+
 ## ✦ Cross-session user model
 
 The agent keeps a persistent, evolving representation of each user that survives
@@ -752,6 +786,7 @@ milyonus selfmod  log | rollback
 milyonus cron     add | list | remove   # scheduled tasks (NL/cron/interval)
 milyonus proactive start | suggest    # run the scheduler; suggest automations
 milyonus digest   run | start         # consolidation counts to one Telegram or Slack chat
+milyonus web                     # loopback session list on 127.0.0.1:8766 (extra: web)
 milyonus research "<question>"          # deep web research → a cited report
 milyonus eval     run [--trials N] [--k K] | tasks   # TaskBench checks, cost, pass^k
 milyonus eval     heams [--list] [--k K] [--file PATH]  # LoCoMo subset, evidence hit@k and MRR@k

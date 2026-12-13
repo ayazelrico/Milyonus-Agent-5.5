@@ -1,8 +1,8 @@
 # Milyonus Agent — developer convenience targets.
 .PHONY: sync test lint fmt check hooks build docker-build docker-run poison safety heams pin
 
-sync:        ## install deps (matches CI: dev + admin + discord)
-	uv sync --extra dev --extra admin --extra discord
+sync:        ## install deps (matches CI: dev + admin + discord + web)
+	uv sync --extra dev --extra admin --extra discord --extra web
 
 hooks:       ## enable the versioned git hooks (pre-push runs `make check`)
 	git config core.hooksPath .githooks

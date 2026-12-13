@@ -103,6 +103,70 @@ def chat() -> None:
     raise typer.Exit(code=run_tui())
 
 
+@app.command()
+def web(
+    host: str = typer.Option(
+        "127.0.0.1",
+        "--host",
+        help=(
+            "Loopback bind address. Default 127.0.0.1. "
+            "localhost, 127.0.0.0/8, and ::1 are accepted. "
+            "0.0.0.0 and any other address are refused."
+        ),
+    ),
+    port: int = typer.Option(8766, "--port", help="TCP port. Default 8766."),
+    token: str | None = typer.Option(
+        None,
+        "--token",
+        help=(
+            "Bearer token, or set MILYONUS_WEB_TOKEN. "
+            "At least 16 characters. The value is not printed."
+        ),
+    ),
+) -> None:
+    """Serve the local session API on loopback.
+
+    Listens on 127.0.0.1 port 8766 unless --host or --port is set. The host
+    must be loopback. The bound address is checked again before the process
+    accepts connections. Routes: GET and POST /v1/sessions, and GET
+    /v1/sessions/{id}. New sessions are channel web for user_ref local.
+    This command does not run a turn, stream events, decide an approval, or
+    read memory. The bearer token is --token or MILYONUS_WEB_TOKEN (the flag
+    wins). It is not printed. The home is MILYONUS_HOME or ~/.milyonus, read
+    when the process starts. This command loads that home's .env first; a
+    variable already set in the environment is left unchanged. The listen URL
+    is written to stderr. Install the optional extra: pip install
+    'milyonus-agent[web]'.
+    """
+    import os
+    import sys
+
+    from milyonus.config.env import load_env
+
+    load_env()
+    chosen = token if token is not None else os.environ.get("MILYONUS_WEB_TOKEN")
+    try:
+        from milyonus.web.runtime import WebBindError, WebTokenError
+        from milyonus.web.serve import run_web
+    except ImportError:
+        print(
+            "milyonus web needs the optional web extra: pip install 'milyonus-agent[web]'",
+            file=sys.stderr,
+        )
+        raise typer.Exit(code=1) from None
+    try:
+        run_web(token=chosen, host=host, port=port)
+    except WebTokenError as exc:
+        print(str(exc), file=sys.stderr)
+        raise typer.Exit(code=1) from exc
+    except WebBindError as exc:
+        print(str(exc), file=sys.stderr)
+        raise typer.Exit(code=1) from exc
+    except OSError as exc:
+        print(f"milyonus web failed to listen: {exc.strerror or exc}", file=sys.stderr)
+        raise typer.Exit(code=1) from exc
+
+
 from milyonus.cli.admin_cmd import admin_app  # noqa: E402
 from milyonus.cli.cron_cmd import cron_app  # noqa: E402
 from milyonus.cli.digest_cmd import digest_app  # noqa: E402

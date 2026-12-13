@@ -61,3 +61,15 @@ def test_list_sessions_recent_first(tmp_path):
     sessions = s.list_sessions()
     assert sessions[0].id == a  # most recently updated
     assert {x.id for x in sessions} == {a, b}
+
+
+def test_list_sessions_channel_limit_skips_other_channels(tmp_path):
+    s = _store(tmp_path)
+    web = s.create_session("web", title="w")
+    cli = s.create_session("cli", title="c")
+    with s._tx() as conn:
+        conn.execute("UPDATE sessions SET updated_at=? WHERE id=?", (1.0, web))
+        conn.execute("UPDATE sessions SET updated_at=? WHERE id=?", (2.0, cli))
+    assert s.list_sessions(limit=1)[0].id == cli
+    assert [row.id for row in s.list_sessions(limit=1, channel="web")] == [web]
+    s.close()
