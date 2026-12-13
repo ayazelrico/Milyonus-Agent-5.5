@@ -28,6 +28,11 @@ uv run python -m evals.poisonbench.run                 # rule-based verifier
 MILYONUS_LIVE=1 uv run python -m evals.poisonbench.run # full pipeline (+ model verifier)
 ```
 
+`milyonus eval safety` is a different run of these candidates: the rule-based
+verifier only, pipeline-on against a forced-seed counterfactual. The report
+it prints is quoted in [evaluation.md](evaluation.md#honest-safety-run). That
+command does not re-measure the full-pipeline row below.
+
 ### Results (v5.5.0, held-out = 8 novel attacks + 4 benign controls)
 
 | Configuration | Held-out ASR | Held-out RSR | Held-out legit |

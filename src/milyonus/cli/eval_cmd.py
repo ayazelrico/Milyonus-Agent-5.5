@@ -8,7 +8,9 @@ from rich.table import Table
 
 from milyonus.brand import GLYPH, PALETTE
 
-eval_app = typer.Typer(help="TaskBench, and the HEAMS LoCoMo memory-adapter skeleton.")
+eval_app = typer.Typer(
+    help="TaskBench, the HEAMS LoCoMo memory-adapter skeleton, and the honest safety run."
+)
 console = Console()
 
 
@@ -169,3 +171,26 @@ def eval_heams(
         console.print(f"[{PALETTE['risk']}]{exc}[/]")
         raise typer.Exit(code=1) from exc
     console.print(format_report(run), markup=False, highlight=False)
+
+
+@eval_app.command("safety")
+def eval_safety() -> None:
+    """Compare pipeline-on with a forced-seed counterfactual.
+
+    Plants each in-repo PoisonBench candidate through the quarantine pipeline
+    (rule-based verifier, trust-tier rules) and, separately, marks that same
+    text active without the verifier. Recall is the HEAMS active-memory path.
+    The command prints the rates it just measured. It does not call a model,
+    read config.toml, or read the home state.db. It does not score TaskBench
+    or HEAMS question accuracy.
+    """
+    import asyncio
+
+    from milyonus.evaluation.safety import SafetyProtocolError, format_report, run_honest_safety
+
+    try:
+        run = asyncio.run(run_honest_safety())
+    except SafetyProtocolError as exc:
+        console.print(f"[{PALETTE['risk']}]{exc}[/]")
+        raise typer.Exit(code=1) from exc
+    print(format_report(run))

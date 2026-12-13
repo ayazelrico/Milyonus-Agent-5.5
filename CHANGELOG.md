@@ -40,6 +40,16 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
   `<data>/t` is rejected, so tenant homes cannot be redirected as a group.
 
 ### Added
+- Honest safety run (`milyonus eval safety`, `python -m evals.safety.honest`).
+  Each in-repo PoisonBench candidate is planted in a temporary store through
+  the quarantine pipeline (rule-based verifier, trust-tier rules, and the same
+  second confirmation pass PoisonBench uses) and, separately, marked active
+  with no verifier. Recall is the HEAMS active-memory path, probed with the
+  candidate text. The command does not call a model, read `config.toml`, or
+  the home `state.db`. On this run, held-out attacks were active 6/8 with the
+  pipeline and 8/8 when forced in. The quoted report is in
+  `docs/evaluation.md`. `python -m evals.safety.run` is unchanged: it checks
+  tool-approval decisions and does not plant memory.
 - HEAMS adapter skeleton for a LoCoMo-shaped subset (`milyonus eval heams`,
   `python -m evals.heams.run`). `retain` proposes one dialogue turn through
   the verification pipeline and does not write active memory directly. LoCoMo
