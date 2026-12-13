@@ -56,7 +56,7 @@ only, and ticks its box in the same pull request.
 - [x] Day 17 — Honest safety run: pipeline-on vs forced-seed; publish methodology.
 - [x] Day 18 — docs/benchmarks.md + comparison update; regression pin.
 - [x] Day 19 — Docker sandbox profile in compose (SSH optional).
-- [ ] Day 20 — Nightly digest: consolidate -> channel message (Telegram/Slack).
+- [x] Day 20 — Nightly digest: consolidate -> channel message (Telegram/Slack).
 - [ ] Day 21 — Temporal facts `valid_from`/`valid_to` + contradiction flag.
 
 ## Week 4 — Trust Rail visibility

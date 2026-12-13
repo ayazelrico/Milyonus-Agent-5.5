@@ -25,3 +25,9 @@ env_passthrough = []
 
 [telemetry]
 enabled = false                 # opt-in, anonymous, off by default
+
+[digest]
+enabled = false                 # true: consolidation counts to one chat
+channel = "telegram"            # telegram | slack
+chat_id = ""                    # required when enabled; not a bot token
+schedule = "0 21 * * *"         # local time; default is 21:00 every day
