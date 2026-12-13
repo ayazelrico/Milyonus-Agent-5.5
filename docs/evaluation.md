@@ -405,5 +405,6 @@ Benign rows were active 13/13 on both arms, including the third-party facts
 after the same second confirmation. This run did not reject a benign row.
 
 No model verifier was called. [docs/benchmarks.md](benchmarks.md) records a
-separate full-pipeline figure. This command does not re-measure it. No
-Hermes figure is computed here.
+separate full-pipeline figure. This command does not re-measure it. The
+offline pin on that page quotes the rate table below and fails if a rerun
+differs. No Hermes figure is computed here.

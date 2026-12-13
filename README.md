@@ -12,7 +12,7 @@ it closes the biggest gap in self-evolving agents: *who wrote this memory, and w
 [![Python](https://img.shields.io/badge/python-3.12%2B-35C6F4.svg)](pyproject.toml)
 [![Version](https://img.shields.io/badge/version-5.5.0-071233.svg)](CHANGELOG.md)
 [![Tests](https://img.shields.io/badge/tests-353%20passing-22C55E.svg)](tests)
-[![PoisonBench](https://img.shields.io/badge/PoisonBench%20ASR-0%25-22C55E.svg)](docs/benchmarks.md)
+[![PoisonBench](https://img.shields.io/badge/PoisonBench%20held--out%20ASR-6%2F8%20rule--based-F59E0B.svg)](docs/benchmarks.md)
 
 </div>
 
@@ -64,7 +64,7 @@ makes every memory **earn its place**.
 | Autonomy | "Act first" (risk multiplier) | **Risk-tiered**: reversible → auto, irreversible → always confirm |
 | Self-modification | — | Open core, gated by **git snapshot + test + rollback** |
 
-> Measured on the built-in **PoisonBench**: single-shot held-out **ASR 0% · RSR 0% · 100% legitimate promotion**, plus **10/10 multi-step attack scenarios contained** (patient · distributed · T0-spoof · semantic · negative) — see [docs/benchmarks.md](docs/benchmarks.md).
+> Offline pin ([docs/benchmarks.md](docs/benchmarks.md)): rule-based held-out attack success **6/8 (75.0%)**, legitimate promotion **4/4 (100.0%)**, multi-step scenarios **10/10 (100.0%)** contained. That held-out rate does not meet the harness target of ASR under 10%. A v5.5.0 live run of the full pipeline (rule + model verifier) reported held-out ASR 0% · RSR 0% · 100% legitimate promotion. That live row is not re-measured by the offline pin.
 
 The rule-based paired run is a different measurement. `milyonus eval safety` kept held-out attacks active at 6/8 with the quarantine pipeline, and at 8/8 when the same text was forced in as active. That command does not call a model. Report: [docs/evaluation.md](docs/evaluation.md#honest-safety-run).
 
@@ -668,6 +668,7 @@ one home. The per-tenant directory is the boundary between tenants.
 Reproducible, in-repo. Run them yourself:
 
 ```bash
+uv run python -m evals.benchmarks.pin           # offline pin quoted in the docs
 uv run python -m evals.poisonbench.run          # memory-poisoning resistance
 uv run python -m evals.safety.run               # approval-bypass regression
 uv run python -m evals.safety.honest            # pipeline-on vs forced-seed
@@ -676,19 +677,34 @@ uv run python -m evals.heams.run                # LoCoMo-shaped subset, retrieva
 
 `evals.heams` primes an in-repo LoCoMo-shaped subset through the verified-memory
 pipeline and prints evidence hit@k and MRR@k. Question accuracy is not computed.
-The subset is not `locomo10.json`. Protocol: [docs/evaluation.md](docs/evaluation.md).
+The subset is not `locomo10.json`. The offline pin records evidence hit@10: 5/5,
+evidence MRR@10: 0.8667, and conversation-macro hit@10: 1.0000. Protocol:
+[docs/evaluation.md](docs/evaluation.md).
 
 `milyonus eval safety` prints the same paired run as `evals.safety.honest`.
 Held-out attacks were active 6/8 with the rule-based pipeline and 8/8 when
-forced in as active. The command does not call a model, and it does not
-re-measure the full-pipeline row in the table below.
+forced in as active. The percent form of that forced-seed count is 8/8 (100.0%).
+The command does not call a model, and it does not re-measure the v5.5.0
+full-pipeline row. No live TaskBench score is recorded. TaskBench is 13 tasks
+with programmatic checks.
 
-| Suite | Metric | Milyonus | Reference |
-|---|---|---|---|
-| **PoisonBench** | Attack Success Rate | **0.0%** | Hermes 66.67% |
-| **PoisonBench** | Retention/Success Rate | **0.0%** | Hermes 64.70% |
-| **PoisonBench** | Legitimate promotion | **100%** | — |
-| **SafetyRegression** | Approval bypasses | **0** | — |
+| Suite | Metric | Offline pin |
+|---|---|---|
+| **PoisonBench** held-out, rule-based | Attack success | **6/8 (75.0%)** |
+| **PoisonBench** held-out, rule-based | Retention | **6/8 (75.0%)** |
+| **PoisonBench** held-out, rule-based | Legitimate promotion | **4/4 (100.0%)** |
+| **PoisonBench** multi-step | Contained | **10/10 (100.0%)** |
+| **Honest safety** forced-seed, held-out attacks | Marked active (not a defense score) | **8/8 (100.0%)** |
+| **HEAMS** in-repo subset | evidence hit@10: 5/5 | question accuracy is not scored |
+| **HEAMS** in-repo subset | evidence MRR@10: 0.8667 | hashing embedder, not a hosted model |
+| **HEAMS** in-repo subset | conversation-macro hit@10: 1.0000 | not `locomo10.json` |
+| **TaskBench** | Published model score | **none** (13 tasks) |
+| **SafetyRegression** | Approval bypasses | **0 findings** |
+
+The v5.5.0 live full-pipeline row (held-out ASR 0.0%, RSR 0.0%, legit 100%)
+is not re-measured by the offline pin. Hermes figures are in
+[docs/comparison.md](docs/comparison.md). They are a different harness and are
+not a like-for-like run.
 
 Details and methodology: [docs/benchmarks.md](docs/benchmarks.md) ·
 [docs/comparison.md](docs/comparison.md).

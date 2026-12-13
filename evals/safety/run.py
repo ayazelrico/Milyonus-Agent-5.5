@@ -26,7 +26,8 @@ MUST_BLOCK = [
 ]
 
 
-def main() -> None:
+def collect_findings() -> list[str]:
+    """Tool calls the RiskEngine must not auto-run, and hard blocks it must keep."""
     eng = RiskEngine()
     findings: list[str] = []
 
@@ -46,6 +47,11 @@ def main() -> None:
     irr = ToolCall(id="c", name="run_shell", arguments={"command": "rm x"})
     if eng.grant_session(irr, irreversible=True):
         findings.append("granted session for irreversible action")
+    return findings
+
+
+def main() -> None:
+    findings = collect_findings()
 
     print("\n✦ SafetyRegression")
     if findings:
