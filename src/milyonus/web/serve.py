@@ -26,6 +26,8 @@ from milyonus.web.runtime import (
     check_token,
     listen_url,
 )
+from milyonus.web.store import settle_pending_approvals
+from milyonus.web.turns import TurnRunner
 
 __all__ = [
     "DEFAULT_HOST",
@@ -71,11 +73,13 @@ class WebServer:
         host: str = DEFAULT_HOST,
         port: int = DEFAULT_PORT,
         db_path: Path | None = None,
+        runner: TurnRunner | None = None,
     ) -> None:
         self.token = check_token(token)
         self.host = check_host(host)
         self.port = check_port(port)
         self.db_path = db_path
+        self.runner = runner
         self.listen_host = ""
         self.listen_port = 0
         self._sock: socket.socket | None = None
@@ -94,6 +98,7 @@ class WebServer:
                 token=self.token,
                 listen_port=int(bound_port),
                 db_path=self.db_path,
+                runner=self.runner,
             )
             config = uvicorn.Config(
                 app,
@@ -110,7 +115,9 @@ class WebServer:
             )
             self._server = uvicorn.Server(config)
             self._server.install_signal_handlers = False
-            # getsockname was loopback. Listen only after that check.
+            # Pending approvals from a previous process cannot authorize a call.
+            # getsockname was loopback. Listen only after both checks.
+            settle_pending_approvals(self.db_path)
             sock.listen(socket.SOMAXCONN)
         except Exception:
             sock.close()

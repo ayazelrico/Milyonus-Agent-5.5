@@ -470,9 +470,6 @@ def test_later_day_routes_are_not_served(tmp_path):
     sid = store.create_session("web", user_ref="local", title="only")
     store.close()
     paths = [
-        ("POST", f"/v1/sessions/{sid}/messages"),
-        ("GET", f"/v1/sessions/{sid}/stream"),
-        ("POST", f"/v1/sessions/{sid}/cancel"),
         ("POST", "/v1/approvals/a_0123456789ab"),
         ("GET", "/v1/memory"),
         ("GET", "/v1/memory/mem_0123456789ab/why"),
@@ -626,6 +623,13 @@ def test_preflight_does_not_require_a_token_and_does_not_open_unknown_routes(tmp
         unknown, _, unknown_body = _exchange(
             port,
             method="OPTIONS",
+            path="/v1/approvals/a_0123456789ab",
+            token=None,
+            origin="http://127.0.0.1:3000",
+        )
+        stream, stream_headers, stream_body = _exchange(
+            port,
+            method="OPTIONS",
             path="/v1/sessions/s_0123456789ab/stream",
             token=None,
             origin="http://127.0.0.1:3000",
@@ -646,7 +650,11 @@ def test_preflight_does_not_require_a_token_and_does_not_open_unknown_routes(tmp
     assert "Authorization" in headers["access-control-allow-headers"]
     assert no_origin == 405
     assert unknown == 404
-    assert b"stream" not in unknown_body
+    assert b"approvals" not in unknown_body
+    assert stream == 204
+    assert stream_body == b""
+    assert "GET" in stream_headers["access-control-allow-methods"]
+    assert "POST" not in stream_headers["access-control-allow-methods"]
     assert item == 204
     assert "GET" in item_headers["access-control-allow-methods"]
     assert "POST" not in item_headers["access-control-allow-methods"]
