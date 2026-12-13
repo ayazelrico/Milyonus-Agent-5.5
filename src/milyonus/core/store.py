@@ -116,10 +116,21 @@ class SessionStore:
         row = self._conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
         return SessionRow(**dict(row)) if row else None
 
-    def list_sessions(self, *, limit: int = 50) -> list[SessionRow]:
-        rows = self._conn.execute(
-            "SELECT * FROM sessions ORDER BY updated_at DESC LIMIT ?", (limit,)
-        ).fetchall()
+    def list_sessions(self, *, limit: int = 50, channel: str | None = None) -> list[SessionRow]:
+        """Recent sessions, newest `updated_at` first.
+
+        `channel` limits the page to that channel. The limit applies after the
+        filter, so other channels cannot crowd a web page out of the result.
+        """
+        if channel is None:
+            rows = self._conn.execute(
+                "SELECT * FROM sessions ORDER BY updated_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM sessions WHERE channel=? ORDER BY updated_at DESC LIMIT ?",
+                (channel, limit),
+            ).fetchall()
         return [SessionRow(**dict(r)) for r in rows]
 
     def all_sessions(self) -> list[SessionRow]:

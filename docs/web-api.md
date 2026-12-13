@@ -1,12 +1,12 @@
 # Local web API contract
 
-**Status: contract** (specification). **Not implemented.**
+**Status: contract** (specification).
 
-Nothing in this file is shipped behavior. There is no `milyonus web` command,
-no `src/milyonus/web/` package, and no HTTP listener that speaks these routes.
-`AgentLoop` does not emit server-sent events. Days 23–28 of `ROADMAP-30D.md`
-are the work that builds a server to this contract. Until that code exists,
-this document is the freeze, not a manual for a running service.
+`milyonus web` is the loopback listener. It serves `GET`/`POST /v1/sessions`
+and `GET /v1/sessions/{id}`. Days 24–28 are not implemented: there is no turn
+runner, no server-sent event stream, no approvals route, and no memory route.
+`AgentLoop` does not emit server-sent events. This document is the freeze for
+the local server. It is not a manual for the routes that are not implemented.
 
 This is the local surface only: one operator, one home directory, loopback.
 It is the Week 4 slice of [PLAN-WEB.md](../PLAN-WEB.md) §6 (W0). It is not the
@@ -15,8 +15,9 @@ account erasure over HTTP). Those routes stay in the plan and are listed under
 [Out of this freeze](#out-of-this-freeze) so later days do not treat them as
 already specified here.
 
-A conforming server, once Days 23–28 exist, must match this document. Where
-PLAN-WEB §6 and this file disagree, this file wins for the local server.
+A conforming server must match this document. Day 23 matches the listener and
+session sections. Where PLAN-WEB §6 and this file disagree, this file wins
+for the local server.
 
 ## What Days 23–28 implement
 
@@ -64,11 +65,14 @@ The listener follows the same loopback rules as the memory MCP HTTP transport
   otherwise `~/.milyonus` (ADR-011, one implicit tenant). The process does
   not switch home per request and does not accept a tenant id from the client.
 
-Planned command, not present in this tree:
+Command:
 
 ```
 milyonus web [--host 127.0.0.1] [--port 8766] [--token <secret>]
 ```
+
+This command serves the session routes below. The other routes in this file
+are not served.
 
 ## Common rules
 
