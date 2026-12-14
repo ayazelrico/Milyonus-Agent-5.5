@@ -3,10 +3,10 @@
 **Status: contract** (specification).
 
 `milyonus web` is the loopback listener. It serves `GET`/`POST /v1/sessions`,
-`GET /v1/sessions/{id}`, and one turn per web session:
-`POST /v1/sessions/{id}/messages`, `GET /v1/sessions/{id}/stream`, and
-`POST /v1/sessions/{id}/cancel`. Days 25–28 are not implemented: there is no approvals route and no memory route. A confirmation waits until its deadline
-and is then denied; this server does not accept a decision. This document is
+`GET /v1/sessions/{id}`, one turn per web session
+(`POST /v1/sessions/{id}/messages`, `GET /v1/sessions/{id}/stream`, and
+`POST /v1/sessions/{id}/cancel`), and `POST /v1/approvals/{approval_id}`.
+Days 26–28 are not implemented: there is no memory route. This document is
 the freeze for the local server. It is not a manual for the routes that are
 not implemented.
 
@@ -73,8 +73,8 @@ Command:
 milyonus web [--host 127.0.0.1] [--port 8766] [--token <secret>]
 ```
 
-This command serves the session routes and the turn stream below. The
-approvals and memory routes in this file are not served.
+This command serves the session routes, the turn stream, and the approvals
+route below. The memory routes in this file are not served.
 
 ## Common rules
 

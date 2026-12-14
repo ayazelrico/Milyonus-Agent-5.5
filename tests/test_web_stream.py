@@ -234,6 +234,11 @@ def _post_text(port: int, session_id: str, text: str) -> httpx.Response:
         return client.post(f"/v1/sessions/{session_id}/messages", json={"text": text})
 
 
+def _post_decision(port: int, approval_id: str, body: object) -> httpx.Response:
+    with _client(port) as client:
+        return client.post(f"/v1/approvals/{approval_id}", json=body)
+
+
 def _assert_order(events: list[dict], *, start: int = 1) -> None:
     assert events
     seqs = []
@@ -681,6 +686,394 @@ def test_approval_timeout_denies_without_a_result(tmp_path):
         assert "tool.result" not in [event["event"] for event in events]
         assert events[-1]["data"]["stop_reason"] == "end_turn"
         assert ran == []
+        late = _post_decision(port, resolved["approval_id"], {"decision": "allow"})
+        assert late.status_code == 409
+        assert late.json() == {
+            "error": "already_decided",
+            "message": "approval already decided",
+        }
+        stored = _db_rows(
+            db,
+            "SELECT decision, decided_by FROM web_approvals WHERE id=?",
+            (resolved["approval_id"],),
+        )[0]
+        assert (stored["decision"], stored["decided_by"]) == ("deny", "timeout")
+        assert ran == []
+
+
+def _approval_fields(db: Path, approval_id: str) -> sqlite3.Row:
+    return _db_rows(db, "SELECT * FROM web_approvals WHERE id=?", (approval_id,))[0]
+
+
+def test_post_allow_runs_the_tool_and_replay_keeps_that_decision(tmp_path):
+    db = tmp_path / "state.db"
+    ran: list[str] = []
+
+    async def ship(args: dict) -> str:
+        ran.append(args["x"])
+        return "shipped"
+
+    secret = f"go {_SECRET}"
+    provider = RecordingProvider(
+        [
+            [_call("ship", {"x": secret}, "toolu_s"), *_end(stop="tool_use")],
+            [_text("done"), *_end()],
+        ]
+    )
+    runner = _runner(provider, _registry(_tool("ship", ship, risk="danger")))
+
+    def allow(event: dict) -> None:
+        if event["event"] != "approval.required":
+            return
+        approval_id = event["data"]["approval_id"]
+        assert _APPROVAL.fullmatch(approval_id)
+        first = _post_decision(port, approval_id, {"decision": "allow"})
+        assert first.status_code == 200
+        assert first.json() == {"approval_id": approval_id, "decision": "allow", "by": "user"}
+        assert "args_json" not in first.text
+        assert _SECRET not in first.text
+        second = _post_decision(port, approval_id, {"decision": "deny"})
+        assert second.status_code == 409
+        assert second.json() == {
+            "error": "already_decided",
+            "message": "approval already decided",
+        }
+
+    with _listening(db, runner) as (_server, port):
+        sid = _create(port)
+        _post_text(port, sid, "ship it")
+        _, events = _read(port, sid, on_event=allow)
+        names = [event["event"] for event in events]
+        assert names.index("approval.required") < names.index("approval.resolved")
+        assert names.index("approval.resolved") < names.index("tool.result")
+        resolved = next(event["data"] for event in events if event["event"] == "approval.resolved")
+        assert resolved["decision"] == "allow"
+        assert resolved["by"] == "user"
+        assert ran == [secret]
+        stored = _approval_fields(db, resolved["approval_id"])
+        assert stored["decision"] == "allow"
+        assert stored["decided_by"] == "user"
+        assert stored["state"] == "decided"
+        assert secret in stored["args_json"]
+
+
+def test_post_deny_does_not_run_the_tool(tmp_path):
+    db = tmp_path / "state.db"
+    ran: list[str] = []
+
+    async def ship(args: dict) -> str:
+        ran.append(args["x"])
+        return "shipped"
+
+    provider = RecordingProvider(
+        [
+            [_call("ship", {"x": "no"}, "toolu_n"), *_end(stop="tool_use")],
+            [_text("denied"), *_end()],
+        ]
+    )
+    runner = _runner(provider, _registry(_tool("ship", ship, risk="danger")))
+
+    def deny(event: dict) -> None:
+        if event["event"] != "approval.required":
+            return
+        response = _post_decision(port, event["data"]["approval_id"], {"decision": "deny"})
+        assert response.status_code == 200
+        assert response.json() == {
+            "approval_id": event["data"]["approval_id"],
+            "decision": "deny",
+            "by": "user",
+        }
+
+    with _listening(db, runner) as (_server, port):
+        sid = _create(port)
+        _post_text(port, sid, "no")
+        _, events = _read(port, sid, on_event=deny)
+        assert "tool.result" not in [event["event"] for event in events]
+        resolved = next(event["data"] for event in events if event["event"] == "approval.resolved")
+        assert resolved["decision"] == "deny"
+        assert resolved["by"] == "user"
+        assert ran == []
+        stored = _approval_fields(db, resolved["approval_id"])
+        assert (stored["state"], stored["decision"], stored["decided_by"]) == (
+            "decided",
+            "deny",
+            "user",
+        )
+
+
+def test_post_allow_session_covers_only_that_session(tmp_path):
+    db = tmp_path / "state.db"
+    ran: list[str] = []
+
+    async def ship(args: dict) -> str:
+        ran.append(args["x"])
+        return "ok"
+
+    provider = RecordingProvider(
+        [
+            [_call("ship", {"x": "a"}, "c1"), *_end(stop="tool_use")],
+            [_text("a"), *_end()],
+            [_call("ship", {"x": "b"}, "c2"), *_end(stop="tool_use")],
+            [_text("b"), *_end()],
+            [_call("ship", {"x": "c"}, "c3"), *_end(stop="tool_use")],
+            [_text("c"), *_end()],
+        ]
+    )
+    runner = _runner(provider, _registry(_tool("ship", ship, risk="danger")))
+
+    def grant(event: dict) -> None:
+        if event["event"] != "approval.required":
+            return
+        response = _post_decision(port, event["data"]["approval_id"], {"decision": "allow_session"})
+        assert response.status_code == 200
+        assert response.json()["decision"] == "allow_session"
+        assert response.json()["by"] == "user"
+
+    with _listening(db, runner) as (_server, port):
+        first = _create(port)
+        _post_text(port, first, "grant")
+        _, granted = _read(port, first, on_event=grant)
+        assert any(event["data"].get("decision") == "allow_session" for event in granted)
+        assert ran == ["a"]
+        cursor = granted[-1]["data"]["seq"]
+
+        def covered(event: dict) -> None:
+            if event["event"] == "approval.required":
+                raise AssertionError(event["data"]["approval_id"])
+
+        _post_text(port, first, "again")
+        _, second = _read(port, first, query=f"?from={cursor}", on_event=covered)
+        assert "approval.required" not in [event["event"] for event in second]
+        assert "tool.result" in [event["event"] for event in second]
+        assert ran == ["a", "b"]
+
+        other = _create(port)
+
+        def still_asks(event: dict) -> None:
+            if event["event"] != "approval.required":
+                return
+            response = _post_decision(port, event["data"]["approval_id"], {"decision": "deny"})
+            assert response.status_code == 200
+
+        _post_text(port, other, "other chat")
+        _, asked = _read(port, other, on_event=still_asks)
+        assert any(event["event"] == "approval.required" for event in asked)
+        assert ran == ["a", "b"]
+
+
+def test_post_allow_session_on_an_irreversible_call_stays_pending(tmp_path):
+    db = tmp_path / "state.db"
+    ran: list[str] = []
+
+    async def ship(args: dict) -> str:
+        ran.append(args["x"])
+        return "ok"
+
+    provider = RecordingProvider(
+        [[_call("ship", {"x": "delete"}, "c1"), *_end(stop="tool_use")], [_text("held"), *_end()]]
+    )
+    runner = _runner(provider, _registry(_tool("ship", ship, risk="danger")))
+
+    def refuse(event: dict) -> None:
+        if event["event"] != "approval.required":
+            return
+        approval_id = event["data"]["approval_id"]
+        assert event["data"]["irreversible"] is True
+        refused = _post_decision(port, approval_id, {"decision": "allow_session"})
+        assert refused.status_code == 409
+        assert refused.json() == {"error": "irreversible", "message": "session grant refused"}
+        assert _approval_fields(db, approval_id)["state"] == "pending"
+        again = _post_decision(port, approval_id, {"decision": "allow_session"})
+        assert again.status_code == 409
+        assert again.json()["error"] == "irreversible"
+        assert _approval_fields(db, approval_id)["state"] == "pending"
+        assert ran == []
+        denied = _post_decision(port, approval_id, {"decision": "deny"})
+        assert denied.status_code == 200
+        assert denied.json()["decision"] == "deny"
+
+    with _listening(db, runner) as (_server, port):
+        sid = _create(port)
+        _post_text(port, sid, "rm")
+        _, events = _read(port, sid, on_event=refuse)
+        assert "tool.result" not in [event["event"] for event in events]
+        assert ran == []
+        resolved = next(event["data"] for event in events if event["event"] == "approval.resolved")
+        assert resolved["decision"] == "deny"
+        assert resolved["by"] == "user"
+
+
+def test_post_after_expiry_denies_and_does_not_run_the_tool(tmp_path):
+    db = tmp_path / "state.db"
+    ran: list[str] = []
+
+    async def ship(args: dict) -> str:
+        ran.append("x")
+        return "no"
+
+    provider = RecordingProvider(
+        [[_call("ship", {"x": "wait"}, "c1"), *_end(stop="tool_use")], [_text("later"), *_end()]]
+    )
+    runner = _runner(provider, _registry(_tool("ship", ship, risk="danger")), approval_ttl=30)
+
+    def expire(event: dict) -> None:
+        if event["event"] != "approval.required":
+            return
+        approval_id = event["data"]["approval_id"]
+        conn = sqlite3.connect(db)
+        try:
+            conn.execute(
+                "UPDATE web_approvals SET expires_at=? WHERE id=? AND state='pending'",
+                (time.time() - 1, approval_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        late = _post_decision(port, approval_id, {"decision": "allow"})
+        assert late.status_code == 409
+        assert late.json()["error"] == "already_decided"
+        stored = _approval_fields(db, approval_id)
+        assert (stored["state"], stored["decision"], stored["decided_by"]) == (
+            "decided",
+            "deny",
+            "timeout",
+        )
+        replay = _post_decision(port, approval_id, {"decision": "allow_session"})
+        assert replay.status_code == 409
+        assert _approval_fields(db, approval_id)["decided_by"] == "timeout"
+
+    with _listening(db, runner) as (_server, port):
+        sid = _create(port)
+        _post_text(port, sid, "wait")
+        _, events = _read(port, sid, on_event=expire)
+        assert "tool.result" not in [event["event"] for event in events]
+        resolved = next(event["data"] for event in events if event["event"] == "approval.resolved")
+        assert resolved["decision"] == "deny"
+        assert resolved["by"] == "timeout"
+        assert ran == []
+
+
+def test_invalid_approval_body_does_not_consume_the_row(tmp_path):
+    db = tmp_path / "state.db"
+    ran: list[str] = []
+
+    async def ship(args: dict) -> str:
+        ran.append("x")
+        return "no"
+
+    provider = RecordingProvider(
+        [[_call("ship", {"x": "no"}, "c1"), *_end(stop="tool_use")], [_text("held"), *_end()]]
+    )
+    runner = _runner(provider, _registry(_tool("ship", ship, risk="danger")))
+
+    def bad_then_deny(event: dict) -> None:
+        if event["event"] != "approval.required":
+            return
+        approval_id = event["data"]["approval_id"]
+        path = f"/v1/approvals/{approval_id}"
+        with _client(port) as client:
+            extra = client.post(path, json={"decision": "allow", "tool": "ship"})
+            assert extra.status_code == 400
+            assert extra.json() == {"error": "unknown_field", "message": "unknown field"}
+            wrong = client.post(path, json={"decision": "yes"})
+            assert wrong.status_code == 400
+            assert wrong.json() == {"error": "invalid_field", "message": "invalid field"}
+            missing = client.post(path, json={})
+            assert missing.status_code == 400
+            assert missing.json()["error"] == "invalid_field"
+            typed = client.post(path, json={"decision": True})
+            assert typed.status_code == 400
+            assert typed.json()["error"] == "invalid_field"
+            array = client.post(path, content=b"[]", headers={"Content-Type": "application/json"})
+            assert array.status_code == 400
+            assert array.json()["error"] == "invalid_json"
+            text = client.post(
+                path,
+                content=b'{"decision":"allow"}',
+                headers={"Content-Type": "text/plain"},
+            )
+            assert text.status_code == 415
+            assert text.json()["error"] == "unsupported_media_type"
+            query = client.post(path, json={"decision": "deny"}, params={"tool": "ship"})
+            assert query.status_code == 400
+            assert query.json()["error"] == "unknown_field"
+            unknown = client.post("/v1/approvals/a_0123456789ab", json={"decision": "allow"})
+            assert unknown.status_code == 404
+            assert unknown.json() == {"error": "not_found", "message": "no such approval"}
+        assert _approval_fields(db, approval_id)["state"] == "pending"
+        assert ran == []
+        denied = _post_decision(port, approval_id, {"decision": "deny"})
+        assert denied.status_code == 200
+
+    with _listening(db, runner) as (_server, port):
+        sid = _create(port)
+        _post_text(port, sid, "hold")
+        _, events = _read(port, sid, on_event=bad_then_deny)
+        assert "tool.result" not in [event["event"] for event in events]
+        assert ran == []
+
+
+def test_one_approval_id_does_not_decide_another_call(tmp_path):
+    db = tmp_path / "state.db"
+    ran: list[str] = []
+
+    async def ship(args: dict) -> str:
+        ran.append(args["who"])
+        return "ok"
+
+    provider = RecordingProvider(
+        [
+            [_call("ship", {"who": "a"}, "ca"), *_end(stop="tool_use")],
+            [_call("ship", {"who": "b"}, "cb"), *_end(stop="tool_use")],
+            [_text("A"), *_end()],
+            [_text("B"), *_end()],
+        ]
+    )
+    runner = _runner(provider, _registry(_tool("ship", ship, risk="danger")))
+
+    def _watch(port: int, session_id: str, ready: threading.Event, found: list[str]) -> None:
+        def on_event(event: dict) -> None:
+            if event["event"] == "approval.required":
+                found.append(event["data"]["approval_id"])
+                ready.set()
+
+        _read(port, session_id, on_event=on_event)
+
+    with _listening(db, runner) as (_server, port):
+        first = _create(port)
+        second = _create(port)
+        ready_a = threading.Event()
+        ready_b = threading.Event()
+        ids_a: list[str] = []
+        ids_b: list[str] = []
+        _post_text(port, first, "a")
+        thread_a = threading.Thread(target=_watch, args=(port, first, ready_a, ids_a))
+        thread_a.start()
+        assert ready_a.wait(3)
+        _post_text(port, second, "b")
+        thread_b = threading.Thread(target=_watch, args=(port, second, ready_b, ids_b))
+        thread_b.start()
+        assert ready_b.wait(3)
+        assert ids_a[0] != ids_b[0]
+        allowed = _post_decision(port, ids_a[0], {"decision": "allow"})
+        assert allowed.status_code == 200
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and ran != ["a"]:
+            time.sleep(0.01)
+        assert ran == ["a"]
+        assert _approval_fields(db, ids_b[0])["state"] == "pending"
+        replay = _post_decision(port, ids_a[0], {"decision": "allow"})
+        assert replay.status_code == 409
+        assert _approval_fields(db, ids_b[0])["state"] == "pending"
+        denied = _post_decision(port, ids_b[0], {"decision": "deny"})
+        assert denied.status_code == 200
+        thread_a.join(3)
+        thread_b.join(3)
+        assert not thread_a.is_alive()
+        assert not thread_b.is_alive()
+        assert ran == ["a"]
+        assert _approval_fields(db, ids_a[0])["decision"] == "allow"
+        assert _approval_fields(db, ids_b[0])["decision"] == "deny"
 
 
 def test_second_message_is_rejected_while_the_turn_is_running(tmp_path):
@@ -1080,15 +1473,50 @@ def test_restart_denies_a_pending_approval_before_listen(tmp_path):
         )
     finally:
         store.close()
-    with _listening(db, _runner(RecordingProvider([]))) as (_server, port):
-        row = _db_rows(
-            db,
-            "SELECT state, decision, decided_by FROM web_approvals WHERE id=?",
-            ("a_0123456789ab",),
-        )[0]
+    ran: list[str] = []
+
+    async def ship(args: dict) -> str:
+        ran.append(args["x"])
+        return "no"
+
+    provider = RecordingProvider(
+        [[_call("ship", {"x": "new"}, "c-new"), *_end(stop="tool_use")], [_text("later"), *_end()]]
+    )
+    runner = _runner(provider, _registry(_tool("ship", ship, risk="danger")))
+    with _listening(db, runner) as (_server, port):
+        row = _approval_fields(db, "a_0123456789ab")
         assert (row["state"], row["decision"], row["decided_by"]) == ("decided", "deny", "restart")
         with _client(port) as client:
-            assert client.get("/v1/approvals/a_0123456789ab").status_code == 404
+            assert client.get("/v1/approvals/a_0123456789ab").status_code == 405
+            late = client.post("/v1/approvals/a_0123456789ab", json={"decision": "allow"})
+        assert late.status_code == 409
+        assert late.json() == {
+            "error": "already_decided",
+            "message": "approval already decided",
+        }
+        assert _SECRET not in late.text
+        row = _approval_fields(db, "a_0123456789ab")
+        assert (row["decision"], row["decided_by"]) == ("deny", "restart")
+
+        def on_event(event: dict) -> None:
+            if event["event"] != "approval.required":
+                return
+            new_id = event["data"]["approval_id"]
+            assert new_id != "a_0123456789ab"
+            again = _post_decision(port, "a_0123456789ab", {"decision": "allow"})
+            assert again.status_code == 409
+            assert _approval_fields(db, new_id)["state"] == "pending"
+            assert ran == []
+            denied = _post_decision(port, new_id, {"decision": "deny"})
+            assert denied.status_code == 200
+
+        sid = _create(port)
+        _post_text(port, sid, "new call")
+        _, events = _read(port, sid, on_event=on_event)
+        assert any(event["event"] == "approval.required" for event in events)
+        assert "tool.result" not in [event["event"] for event in events]
+        assert ran == []
+        assert _approval_fields(db, "a_0123456789ab")["decided_by"] == "restart"
 
 
 def test_default_tools_still_stream_a_text_turn(tmp_path):
@@ -1101,6 +1529,31 @@ def test_default_tools_still_stream_a_text_turn(tmp_path):
         _, events = _read(port, sid)
         assert events[-1]["data"]["stop_reason"] == "end_turn"
         assert events[-1]["data"]["message_id"]
+
+
+def test_approval_post_requires_the_bearer_and_a_loopback_origin(tmp_path):
+    db = tmp_path / "state.db"
+    path = "/v1/approvals/a_0123456789ab"
+    body = {"decision": "allow"}
+    with _listening(db, _runner(RecordingProvider([]))) as (_server, port):
+        with _client(port, token=OTHER) as client:
+            wrong = client.post(path, json=body)
+        assert wrong.status_code == 401
+        assert wrong.json()["error"] == "unauthorized"
+        assert TOKEN not in wrong.text
+        with _client(port, token=None) as client:
+            missing = client.post(path, json=body)
+        assert missing.status_code == 401
+        origin = "http://evil.example"
+        with _client(port, origin=origin) as client:
+            rejected = client.post(path, json=body)
+        assert rejected.status_code == 403
+        assert origin not in rejected.text
+        assert "access-control-allow-origin" not in rejected.headers
+        with _client(port) as client:
+            unknown = client.post(path, json=body)
+        assert unknown.status_code == 404
+        assert unknown.json()["error"] == "not_found"
 
 
 @pytest.mark.parametrize(
