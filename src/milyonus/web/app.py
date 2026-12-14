@@ -2,8 +2,8 @@
 
 Routes: ``GET`` and ``POST /v1/sessions``, ``GET /v1/sessions/{id}``,
 ``POST /v1/sessions/{id}/messages``, ``GET /v1/sessions/{id}/stream``, and
-``POST /v1/sessions/{id}/cancel``. The approvals route and the memory routes
-are not registered.
+``POST /v1/sessions/{id}/cancel``, and ``POST /v1/approvals/{approval_id}``.
+The memory routes are not registered.
 
 The session store is opened in the lifespan, on the thread that serves
 requests, and closed when that process stops. One worker. The connection is
@@ -67,11 +67,16 @@ _MSG_INTERNAL = "internal error"
 _MSG_TURN_ACTIVE = "a turn is already running"
 _MSG_NOT_RUNNING = "turn is not running"
 _MSG_NO_TURN = "no such turn"
+_MSG_NO_APPROVAL = "no such approval"
+_MSG_ALREADY_DECIDED = "approval already decided"
+_MSG_IRREVERSIBLE = "session grant refused"
 _CURSOR = re.compile(r"^[0-9]+$")
 _CURSOR_MAX = 2**63 - 1
 _MESSAGES = re.compile(r"^/v1/sessions/([^/]+)/messages$")
 _STREAM = re.compile(r"^/v1/sessions/([^/]+)/stream$")
 _CANCEL = re.compile(r"^/v1/sessions/([^/]+)/cancel$")
+_APPROVAL = re.compile(r"^/v1/approvals/([^/]+)$")
+_DECISIONS = frozenset({"allow", "deny", "allow_session"})
 
 
 class _DupHeader(Exception):
@@ -120,7 +125,7 @@ def _route_methods(path: str) -> str | None:
     """Methods a route actually implements, without ``OPTIONS``."""
     if path == "/v1/sessions":
         return "GET, POST"
-    if _MESSAGES.match(path) or _CANCEL.match(path):
+    if _MESSAGES.match(path) or _CANCEL.match(path) or _APPROVAL.match(path):
         return "POST"
     if _STREAM.match(path) or _SESSION_ITEM.match(path):
         return "GET"
@@ -285,6 +290,15 @@ def _message_text(body: dict[str, Any]) -> tuple[str | None, Response | None]:
     return value.strip(), None
 
 
+def _approval_decision(body: dict[str, Any]) -> tuple[str | None, Response | None]:
+    if any(key != "decision" for key in body):
+        return None, _error(400, "unknown_field", _MSG_UNKNOWN_FIELD)
+    value = body.get("decision")
+    if not isinstance(value, str) or value not in _DECISIONS:
+        return None, _error(400, "invalid_field", _MSG_INVALID_FIELD)
+    return value, None
+
+
 def _cancel_id(body: dict[str, Any]) -> tuple[str | None, Response | None]:
     if any(key != "turn_id" for key in body):
         return None, _error(400, "unknown_field", _MSG_UNKNOWN_FIELD)
@@ -364,6 +378,30 @@ async def _cancel_turn(request: Request, session_id: str) -> Response:
     if outcome == "not_running":
         return _error(409, "not_running", _MSG_NOT_RUNNING)
     return _json_response(202, {"turn_id": turn_id, "status": "cancelling"})
+
+
+async def _decide_approval(request: Request, approval_id: str) -> Response:
+    bad = _unknown_query(request, frozenset())
+    if bad is not None:
+        return bad
+    body, body_error = await _read_object(request)
+    if body_error is not None:
+        return body_error
+    assert body is not None
+    decision, decision_error = _approval_decision(body)
+    if decision_error is not None:
+        return decision_error
+    assert decision is not None
+    outcome = _runner(request).submit_decision(approval_id, decision)
+    if outcome == "not_found":
+        return _error(404, "not_found", _MSG_NO_APPROVAL)
+    if outcome == "decided":
+        return _error(409, "already_decided", _MSG_ALREADY_DECIDED)
+    if outcome == "irreversible":
+        return _error(409, "irreversible", _MSG_IRREVERSIBLE)
+    if outcome != "ok":
+        return _error(400, "invalid_field", _MSG_INVALID_FIELD)
+    return _json_response(200, {"approval_id": approval_id, "decision": decision, "by": "user"})
 
 
 async def _event_stream(runner: TurnRunner, session_id: str, cursor: int) -> AsyncIterator[str]:
@@ -618,6 +656,10 @@ def create_app(
     @app.get("/v1/sessions/{session_id}/stream")
     async def stream_session(request: Request, session_id: str) -> Response:
         return await _stream(request, session_id)
+
+    @app.post("/v1/approvals/{approval_id}")
+    async def decide_approval(request: Request, approval_id: str) -> Response:
+        return await _decide_approval(request, approval_id)
 
     app.add_middleware(_Gate)
     return app

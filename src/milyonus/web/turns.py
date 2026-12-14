@@ -6,9 +6,9 @@ because the loop records the event when it resumes the generator. Tool results
 are timed around ``ToolRegistry.run``. ``approve`` follows ``RiskEngine`` for
 that session only.
 
-``POST /v1/approvals`` is not served. ``submit_decision`` is the waiter that
-route will call. Until then a ``confirm`` decision waits out its TTL and is
-denied.
+``POST /v1/approvals/{approval_id}`` calls ``submit_decision``. A ``confirm``
+decision waits for that call. The TTL, and a pending row at process start,
+deny the call.
 """
 
 from __future__ import annotations
@@ -306,7 +306,9 @@ class TurnRunner:
         """Resolve one pending approval. Safe to call from outside the server thread.
 
         Returns ``ok``, ``not_found``, ``decided``, ``irreversible``, or ``invalid``.
-        ``irreversible`` leaves the row pending and the waiter blocked.
+        ``irreversible`` leaves the row pending and the waiter blocked. A pending
+        row at or past ``expires_at`` is denied (``by`` is ``timeout``) and
+        reported as ``decided``, so a late allow cannot run the tool.
         """
         if self.loop is None or self.thread is None:
             raise RuntimeError("turn runner is not bound")
@@ -329,6 +331,10 @@ class TurnRunner:
             return "not_found"
         if str(row["state"]) != "pending":
             return "decided"
+        if time.time() >= float(row["expires_at"]):
+            if self.web.decide_approval(approval_id, "deny", "timeout"):
+                self._publish_decision(row, approval_id, "deny", "timeout")
+            return "decided"
         session_id = str(row["session_id"])
         if decision == "allow_session":
             call = ToolCall(
@@ -343,16 +349,20 @@ class TurnRunner:
                 return "irreversible"
         if not self.web.decide_approval(approval_id, decision, "user"):
             return "decided"
+        self._publish_decision(row, approval_id, decision, "user")
+        return "ok"
+
+    def _publish_decision(self, row: Any, approval_id: str, decision: str, by: str) -> None:
+        """Store is already updated. Emit ``approval.resolved`` and wake the waiter."""
         self._emit(
-            session_id,
+            str(row["session_id"]),
             str(row["turn_id"]),
             "approval.resolved",
-            {"approval_id": approval_id, "decision": decision, "by": "user"},
+            {"approval_id": approval_id, "decision": decision, "by": by},
         )
         waiter = self._waiters.get(approval_id)
         if waiter is not None and not waiter.done():
             waiter.set_result(decision in {"allow", "allow_session"})
-        return "ok"
 
     def _ensure_ready(self, session_id: str) -> None:
         try:

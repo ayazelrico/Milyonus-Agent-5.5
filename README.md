@@ -628,8 +628,10 @@ external MCP servers. `milyonus mcp serve` is this install's memory server.
 `milyonus web` lists and creates sessions for this install over HTTP on
 loopback, and runs one turn at a time. The turn can call the local file,
 shell, and web tools. Its text, tool calls, tool results, and token use are
-server-sent events. An approvals route is not served. A tool that needs confirmation waits until the 300 second deadline,
-then the turn denies it. Memory routes are not served.
+server-sent events. A tool that needs confirmation waits for
+`POST /v1/approvals/{approval_id}` (`allow`, `deny`, or `allow_session`).
+If that post does not arrive within 300 seconds, the turn denies the call.
+Memory routes are not served.
 
 ```bash
 uv sync --extra web
@@ -654,6 +656,7 @@ starts. A request cannot switch it.
 | `POST` | `/v1/sessions/{id}/messages` | Body `{"text": "..."}`. Appends the user message and starts one turn. Response `202` `{"turn_id": "t_..."}`. A second post while that turn is running is `409` and does not append. |
 | `GET` | `/v1/sessions/{id}/stream` | `text/event-stream`. Replays events with `seq` greater than `from` (or `Last-Event-ID`, which wins). Follows live output while a turn is running, then closes. Closing this response does not cancel the turn. |
 | `POST` | `/v1/sessions/{id}/cancel` | Body `{"turn_id": "t_..."}`. Cancels the running turn. The stream ends with `turn.completed` and `stop_reason` `cancelled`. |
+| `POST` | `/v1/approvals/{approval_id}` | Body `{"decision": "allow"}`, `deny`, or `allow_session`. The id is the one from `approval.required`. `allow` runs that call. `deny` does not. `allow_session` runs it and grants that tool name for this session until the process exits. An irreversible call stays pending (`409`) so the client can still `allow` once or `deny`. A second post is `409` and does not change the stored decision. An unknown id is `404`. After 300 seconds, or when the process starts again, a pending approval is denied and a later post does not allow the tool. |
 
 `Host` must be a loopback name on the listening port. `Origin`, when the
 client sends one, must be an `http` loopback origin. A missing `Origin` is

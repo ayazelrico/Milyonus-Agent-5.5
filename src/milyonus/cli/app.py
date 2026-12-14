@@ -130,12 +130,16 @@ def web(
     must be loopback. The bound address is checked again before the process
     accepts connections. Routes: GET and POST /v1/sessions, GET
     /v1/sessions/{id}, POST /v1/sessions/{id}/messages, GET
-    /v1/sessions/{id}/stream, and POST /v1/sessions/{id}/cancel. New sessions
-    are channel web for user_ref local. One turn runs at a time and streams
-    server-sent events. The approvals route and the memory routes are not
-    served. A tool that needs confirmation waits until its deadline, then
-    the turn denies it. The bearer token is --token or MILYONUS_WEB_TOKEN
-    (the flag wins). It is not printed. The home is MILYONUS_HOME or
+    /v1/sessions/{id}/stream, POST /v1/sessions/{id}/cancel, and POST
+    /v1/approvals/{approval_id}. New sessions are channel web for user_ref
+    local. One turn runs at a time and streams server-sent events. A tool
+    that needs confirmation waits for that approval post: allow and
+    allow_session run the call, deny does not. allow_session on an
+    irreversible call stays pending. A second post does not change the
+    decision. After 300 seconds, or when this process starts, a pending
+    approval is denied. The memory routes are not served. The bearer token
+    is --token or MILYONUS_WEB_TOKEN (the flag wins). It is not printed.
+    The home is MILYONUS_HOME or
     ~/.milyonus, read when the process starts. This command loads that home's
     .env first; a variable already set in the environment is left unchanged.
     The listen URL is written to stderr. Install the optional extra: pip
