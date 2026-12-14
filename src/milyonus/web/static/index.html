@@ -10,9 +10,14 @@
     <header class="top">
       <p class="mark">✦ Milyonus</p>
       <p class="lede">
-        Local chat for this install. Thread, live stream, and approval cards.
-        Memory is not on this page.
+        Local chat and memory inspector for this install. Thread, live stream,
+        approval cards, and stored memory with a trust bar and why. Revoke and
+        reaffirm are not on this page.
       </p>
+      <nav class="views" aria-label="Views">
+        <button type="button" id="show-chat" aria-pressed="true">Chat</button>
+        <button type="button" id="show-memory" aria-pressed="false">Memory</button>
+      </nav>
     </header>
     <form id="token-form" class="token" autocomplete="off">
       <label for="token">Bearer token</label>
@@ -24,7 +29,7 @@
         Sent only as Authorization on /v1 requests. Not taken from the address bar.
       </p>
     </form>
-    <div class="shell">
+    <div class="shell" id="chat-shell">
       <aside aria-label="Chats">
         <form id="new-session" autocomplete="off">
           <label for="title">Title</label>
@@ -52,6 +57,33 @@
         </form>
       </main>
     </div>
+    <section id="memory-panel" hidden aria-label="Memory">
+      <form id="memory-filter" autocomplete="off">
+        <label for="memory-state">State</label>
+        <select id="memory-state" name="state">
+          <option value="pending">pending (quarantine)</option>
+          <option value="active" selected>active</option>
+          <option value="rejected">rejected</option>
+          <option value="revoked">revoked</option>
+          <option value="expired">expired</option>
+          <option value="superseded">superseded</option>
+          <option value="t0_staged">t0 staged</option>
+          <option value="erased">erased</option>
+        </select>
+        <button type="submit">List</button>
+      </form>
+      <p id="memory-summary" class="muted" role="status"></p>
+      <ul id="memory-list"></ul>
+      <div class="memory-pager">
+        <button type="button" id="memory-prev">Previous page</button>
+        <button type="button" id="memory-next">Next page</button>
+      </div>
+      <section id="why-panel" hidden aria-label="Why">
+        <h2>Why</h2>
+        <p id="why-status" class="muted"></p>
+        <div id="why-body"></div>
+      </section>
+    </section>
     <noscript>
       <p>This page needs JavaScript to load the thread and the stream.</p>
     </noscript>

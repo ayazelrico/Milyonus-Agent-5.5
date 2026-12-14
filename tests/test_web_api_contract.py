@@ -1,9 +1,9 @@
 """docs/web-api.md stays the local contract.
 
-Day 26 serves the chat page plus the listener, the session routes, the turn
-stream, and ``POST /v1/approvals/{approval_id}``. The file must keep the later
-routes, SSE names, and approval rules, and it must not describe the memory
-routes as shipped.
+Day 27 serves the chat page, the listener, the session routes, the turn
+stream, ``POST /v1/approvals/{approval_id}``, ``GET /v1/memory``, and
+``GET /v1/memory/{id}/why``. The file must keep the later routes, SSE names,
+and approval rules, and it must not describe revoke or reaffirm as shipped.
 """
 
 from __future__ import annotations
@@ -17,20 +17,22 @@ def _contract() -> str:
     return (_ROOT / "docs" / "web-api.md").read_text(encoding="utf-8")
 
 
-def test_web_api_doc_marks_approvals_served_and_memory_unimplemented():
+def test_web_api_doc_marks_memory_list_served_and_revoke_unimplemented():
     text = _contract()
     assert text.startswith("# Local web API contract\n")
     assert "**Status: contract**" in text
     assert "`milyonus web` is the loopback listener." in text
-    assert "Days 27–28 are not implemented" in text
-    assert "Days 26–28 are not implemented" not in text
+    assert "Day 27 serves `GET /v1/memory` and `GET /v1/memory/{id}/why`." in text
+    assert "Day 28 is not implemented: there is no revoke or reaffirm route." in text
+    assert "Days 27–28 are not implemented" not in text
+    assert "no memory route" not in text
     assert "`GET /`" in text
-    assert "no memory route" in text
     assert "`POST /v1/approvals/{approval_id}`" in text
     assert "does not accept a decision" not in text
     assert "`POST /v1/sessions/{id}/stream`" in text or "`GET /v1/sessions/{id}/stream`" in text
     assert "`AgentLoop` does not emit server-sent events." not in text
     assert "There is no `milyonus web` command" not in text
+    assert "Revoke and reaffirm are not served." in text
 
 
 def test_web_api_contract_covers_days_23_through_28():
@@ -102,15 +104,19 @@ def test_readme_describes_the_session_and_stream_api():
     assert "300" in section
     assert "http://127.0.0.1:8766/" in section
     assert "Allow for this session" in section
-    assert "/v1/memory" not in section
+    assert "GET /v1/memory" in section or "`GET` | `/v1/memory`" in section
+    assert "/v1/memory/{id}/why" in section
+    assert "Revoke and reaffirm are not served." in section
+    assert "POST /v1/memory/revoke" not in section
+    assert "reaffirm" not in section.split("Revoke and reaffirm are not served.", 1)[0]
 
 
-def test_day_26_box_is_ticked_and_later_days_are_not():
+def test_day_27_box_is_ticked_and_later_days_are_not():
     roadmap = (_ROOT / "ROADMAP-30D.md").read_text(encoding="utf-8")
     assert "- [x] Day 22 — Freeze `docs/web-api.md` contract (PLAN-WEB W0)." in roadmap
     assert "- [x] Day 23 — `milyonus web` FastAPI skeleton + session list (local)." in roadmap
     assert "- [x] Day 24 — SSE streaming from AgentLoop." in roadmap
     assert "- [x] Day 25 — Approvals API (id-bound, TTL=deny, single-use)." in roadmap
     assert "- [x] Day 26 — Chat UI MVP: thread + stream + approval card." in roadmap
-    assert "- [ ] Day 27 — Memory inspector: list, trust bar, why." in roadmap
+    assert "- [x] Day 27 — Memory inspector: list, trust bar, why." in roadmap
     assert "- [ ] Day 28 — Revoke-by-source preview + reaffirm (rate limit holds)." in roadmap

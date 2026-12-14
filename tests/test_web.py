@@ -470,10 +470,9 @@ def test_later_day_routes_are_not_served(tmp_path):
     sid = store.create_session("web", user_ref="local", title="only")
     store.close()
     paths = [
-        ("GET", "/v1/memory"),
-        ("GET", "/v1/memory/mem_0123456789ab/why"),
         ("POST", "/v1/memory/revoke"),
         ("POST", "/v1/memory/revoke/preview"),
+        ("POST", "/v1/memory/mem_0123456789ab/reaffirm"),
         ("POST", "/v1/auth/magic-link"),
         ("GET", "/openapi.json"),
         ("GET", "/docs"),
@@ -622,7 +621,21 @@ def test_preflight_does_not_require_a_token_and_does_not_open_unknown_routes(tmp
         unknown, _, unknown_body = _exchange(
             port,
             method="OPTIONS",
+            path="/v1/memory/revoke",
+            token=None,
+            origin="http://127.0.0.1:3000",
+        )
+        memory, memory_headers, memory_body = _exchange(
+            port,
+            method="OPTIONS",
             path="/v1/memory",
+            token=None,
+            origin="http://127.0.0.1:3000",
+        )
+        why, why_headers, why_body = _exchange(
+            port,
+            method="OPTIONS",
+            path="/v1/memory/mem_0123456789ab/why",
             token=None,
             origin="http://127.0.0.1:3000",
         )
@@ -657,6 +670,12 @@ def test_preflight_does_not_require_a_token_and_does_not_open_unknown_routes(tmp
     assert no_origin == 405
     assert unknown == 404
     assert b"memory" not in unknown_body
+    assert memory == 204
+    assert memory_body == b""
+    assert memory_headers["access-control-allow-methods"] == "GET, OPTIONS"
+    assert why == 204
+    assert why_body == b""
+    assert why_headers["access-control-allow-methods"] == "GET, OPTIONS"
     assert approval == 204
     assert approval_body == b""
     assert "POST" in approval_headers["access-control-allow-methods"]

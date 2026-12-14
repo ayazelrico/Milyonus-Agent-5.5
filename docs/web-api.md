@@ -6,8 +6,10 @@
 `GET`/`POST /v1/sessions`,
 `GET /v1/sessions/{id}`, one turn per web session
 (`POST /v1/sessions/{id}/messages`, `GET /v1/sessions/{id}/stream`, and
-`POST /v1/sessions/{id}/cancel`), and `POST /v1/approvals/{approval_id}`.
-Day 26 is that chat page. Days 27–28 are not implemented: there is no memory route. This document is
+`POST /v1/sessions/{id}/cancel`), `POST /v1/approvals/{approval_id}`,
+`GET /v1/memory`, and `GET /v1/memory/{id}/why`.
+Day 26 is that chat page. Day 27 serves `GET /v1/memory` and `GET /v1/memory/{id}/why`.
+Day 28 is not implemented: there is no revoke or reaffirm route. This document is
 the freeze for the local server. It is not a manual for the routes that are
 not implemented.
 
@@ -40,6 +42,11 @@ body. They do not require the bearer token. The page reads
 `GET /v1/sessions/{id}` (the thread), `GET /v1/sessions/{id}/stream`, and
 `approval.required`, and posts `allow`, `deny`, or `allow_session` to
 `POST /v1/approvals/{approval_id}`.
+
+Day 27 adds the memory list and why on that same page. The page calls
+`GET /v1/memory` and `GET /v1/memory/{id}/why`. It shows one state at a time,
+a trust bar from the item's `trust`, and the why document for one id. It does
+not call revoke or reaffirm.
 
 ## Local-only binding
 
@@ -79,8 +86,8 @@ Command:
 milyonus web [--host 127.0.0.1] [--port 8766] [--token <secret>]
 ```
 
-This command serves the chat page, the session routes, the turn stream, and the approvals
-route below. The memory routes in this file are not served.
+This command serves the chat page, the session routes, the turn stream, the approvals
+route, and the memory list and why routes below. Revoke and reaffirm are not served.
 
 ## Common rules
 

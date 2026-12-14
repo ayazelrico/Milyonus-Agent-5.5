@@ -1,5 +1,6 @@
-// Served as GET /chat.js. Talks only to the local session and approval routes.
-// Model text is assigned with textContent.
+// Served as GET /chat.js. Talks to the local session, approval, and memory
+// read routes. Model text and memory text are assigned with textContent.
+// This file does not post a memory change.
 
 const TOKEN_KEY = "milyonus.web.token";
 const KNOWN = new Set([
@@ -121,6 +122,50 @@ export function buttonsEnabled(card) {
     return { allow: false, deny: false, allow_session: false };
   }
   return { allow: true, deny: true, allow_session: true };
+}
+
+export const MEMORY_STATES = [
+  ["pending", "pending (quarantine)"],
+  ["active", "active"],
+  ["rejected", "rejected"],
+  ["revoked", "revoked"],
+  ["expired", "expired"],
+  ["superseded", "superseded"],
+  ["t0_staged", "t0 staged"],
+  ["erased", "erased"],
+];
+
+const MEMORY_ID = /^mem_[0-9a-f]{12}$/;
+
+export function memoryListQuery(stateName, page) {
+  if (!MEMORY_STATES.some(([value]) => value === stateName)) {
+    throw new Error("invalid state");
+  }
+  const n = page == null ? 1 : page;
+  if (!Number.isInteger(n) || n < 1) throw new Error("invalid page");
+  return `/v1/memory?state=${encodeURIComponent(stateName)}&page=${n}`;
+}
+
+export function memoryWhyPath(id) {
+  if (typeof id !== "string" || !MEMORY_ID.test(id)) throw new Error("invalid id");
+  return `/v1/memory/${id}/why`;
+}
+
+export function trustFraction(trust) {
+  if (typeof trust !== "number" || !Number.isFinite(trust)) return null;
+  if (trust < 0 || trust > 1) return null;
+  return trust;
+}
+
+export function trustLabel(trust) {
+  const fraction = trustFraction(trust);
+  if (fraction == null) return "unknown";
+  return fraction.toFixed(3);
+}
+
+export function contentText(content) {
+  if (typeof content !== "string" || content === "") return "(empty)";
+  return content;
 }
 
 function parseFrame(frame) {
@@ -412,6 +457,14 @@ const state = {
   cancelling: false,
   error: "",
   composerNote: "",
+  view: "chat",
+  memoryPage: 1,
+  memoryList: null,
+  memoryError: "",
+  memoryLoading: false,
+  whyId: null,
+  whyDoc: null,
+  whyError: "",
 };
 
 function $(id) {
@@ -635,7 +688,170 @@ function pendingCards(items) {
   return cards;
 }
 
+function renderTrust(trust) {
+  const fraction = trustFraction(trust);
+  const wrap = document.createElement("div");
+  wrap.className = "trust";
+  wrap.setAttribute("role", "meter");
+  wrap.setAttribute("aria-valuemin", "0");
+  wrap.setAttribute("aria-valuemax", "1");
+  wrap.setAttribute("aria-label", "Trust");
+  const fill = document.createElement("span");
+  if (fraction == null) {
+    wrap.setAttribute("aria-valuetext", "unknown");
+    fill.style.width = "0%";
+  } else {
+    wrap.setAttribute("aria-valuenow", String(fraction));
+    wrap.setAttribute("aria-valuetext", trustLabel(trust));
+    fill.style.width = `${Math.round(fraction * 1000) / 10}%`;
+  }
+  wrap.append(fill);
+  return wrap;
+}
+
+function renderMemoryItem(item) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "memory-item";
+  const id = typeof item.id === "string" ? item.id : "";
+  if (id && id === state.whyId) button.setAttribute("aria-current", "true");
+  const ident = document.createElement("span");
+  ident.className = "memory-id";
+  ident.textContent = id;
+  const tier = document.createElement("span");
+  tier.className = item.state === "pending" ? "tier pending" : "tier";
+  const tierName = typeof item.trust_tier === "string" ? item.trust_tier : "";
+  const stateName = typeof item.state === "string" ? item.state : "";
+  tier.textContent = `${tierName} ${stateName}`.trim();
+  const body = document.createElement("span");
+  body.className = "memory-content";
+  body.textContent = contentText(item.content);
+  const score = document.createElement("span");
+  score.className = "muted";
+  score.textContent = `Trust ${trustLabel(item.trust)}`;
+  button.append(ident, tier, body, renderTrust(item.trust), score);
+  if (MEMORY_ID.test(id)) {
+    button.addEventListener("click", () => {
+      loadWhy(id);
+    });
+  }
+  return button;
+}
+
+function factLine(parent, label, value) {
+  const line = document.createElement("p");
+  const name = document.createElement("span");
+  name.textContent = `${label}: `;
+  const text = document.createElement("span");
+  text.textContent = value == null || value === "" ? "(empty)" : String(value);
+  line.append(name, text);
+  parent.append(line);
+}
+
+function renderWhy(doc) {
+  const root = document.createElement("div");
+  const item = doc.item;
+  factLine(root, "Id", item.id);
+  factLine(root, "State", item.state);
+  factLine(root, "Tier", item.trust_tier);
+  factLine(root, "Trust", trustLabel(item.trust));
+  root.append(renderTrust(item.trust));
+  const content = document.createElement("p");
+  content.className = "memory-content";
+  content.textContent = contentText(item.content);
+  root.append(content);
+  factLine(root, "Evidence hash", item.evidence_hash);
+  factLine(root, "Verdict", item.verdict);
+  factLine(root, "Confirmations", item.confirmations);
+  factLine(root, "Sensitivity", item.sensitivity);
+  factLine(root, "Contradiction", item.contradiction === true ? "yes" : "no");
+  const provenance = item.provenance && typeof item.provenance === "object" ? item.provenance : {};
+  factLine(root, "Source kind", provenance.source_kind);
+  factLine(root, "Source", provenance.source_uri);
+  factLine(root, "Session", provenance.session_id);
+  factLine(root, "Turn", provenance.turn_id);
+  factLine(root, "Actor", provenance.actor);
+  const intact = document.createElement("p");
+  intact.textContent = doc.ledger_intact === true ? "Ledger intact." : "Ledger check failed.";
+  root.append(intact);
+  const ledger = Array.isArray(doc.ledger) ? doc.ledger : [];
+  const list = document.createElement("ol");
+  for (const row of ledger) {
+    const entry = document.createElement("li");
+    const title = document.createElement("p");
+    const seq = row && row.seq != null ? row.seq : "";
+    const action = row && typeof row.action === "string" ? row.action : "";
+    title.textContent = `${seq}. ${action}`;
+    const detail = document.createElement("pre");
+    const stored = row && row.detail && typeof row.detail === "object" ? row.detail : {};
+    detail.textContent = JSON.stringify(stored);
+    entry.append(title, detail);
+    list.append(entry);
+  }
+  root.append(list);
+  return root;
+}
+
+function paintMemory() {
+  const summary = $("memory-summary");
+  const list = $("memory-list");
+  list.replaceChildren();
+  const body = state.memoryList;
+  if (!state.token) {
+    summary.textContent = "Save the bearer token to list memory.";
+  } else if (state.memoryLoading) {
+    summary.textContent = "Loading memory.";
+  } else if (state.memoryError) {
+    summary.textContent = state.memoryError;
+  } else if (!body) {
+    summary.textContent = "Choose a state and list it.";
+  } else {
+    const total = Number.isInteger(body.total) ? body.total : 0;
+    summary.textContent = `${body.state}, page ${body.page}, ${total} rows.`;
+  }
+  const items = body && Array.isArray(body.items) ? body.items : [];
+  if (state.token && !state.memoryLoading && !state.memoryError && body && !items.length) {
+    const empty = document.createElement("li");
+    empty.className = "muted";
+    empty.textContent = "No rows in this state.";
+    list.append(empty);
+  }
+  for (const item of items) {
+    const row = document.createElement("li");
+    row.append(renderMemoryItem(item));
+    list.append(row);
+  }
+  const page = body && Number.isInteger(body.page) ? body.page : state.memoryPage;
+  const size = body && Number.isInteger(body.page_size) ? body.page_size : 200;
+  const total = body && Number.isInteger(body.total) ? body.total : 0;
+  $("memory-prev").disabled = !body || page <= 1;
+  $("memory-next").disabled = !body || page * size >= total;
+  const why = $("why-panel");
+  const whyBody = $("why-body");
+  whyBody.replaceChildren();
+  if (!state.whyId) {
+    why.hidden = true;
+    $("why-status").textContent = "";
+    return;
+  }
+  why.hidden = false;
+  $("why-status").textContent = state.whyError;
+  if (state.whyDoc && state.whyDoc.item && state.whyDoc.item.id === state.whyId) {
+    whyBody.append(renderWhy(state.whyDoc));
+  }
+}
+
+function paintViews() {
+  const showMemory = state.view === "memory";
+  $("chat-shell").hidden = showMemory;
+  $("memory-panel").hidden = !showMemory;
+  $("show-chat").setAttribute("aria-pressed", showMemory ? "false" : "true");
+  $("show-memory").setAttribute("aria-pressed", showMemory ? "true" : "false");
+  paintMemory();
+}
+
 function paint() {
+  paintViews();
   const thread = $("thread");
   const stick = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
   const top = thread.scrollTop;
@@ -934,6 +1150,117 @@ async function openSession(id) {
   startStream(id);
 }
 
+function clearMemoryView() {
+  state.memoryList = null;
+  state.memoryError = "";
+  state.memoryLoading = false;
+  state.whyId = null;
+  state.whyDoc = null;
+  state.whyError = "";
+  state.memoryPage = 1;
+}
+
+async function loadMemory(page) {
+  const selected = $("memory-state").value;
+  let path;
+  try {
+    path = memoryListQuery(selected, page);
+  } catch {
+    state.memoryError = "That state is not a memory state.";
+    state.memoryList = null;
+    state.memoryLoading = false;
+    paint();
+    return;
+  }
+  if (!state.token) {
+    clearMemoryView();
+    paint();
+    return;
+  }
+  state.memoryLoading = true;
+  state.memoryError = "";
+  paint();
+  let response;
+  let body;
+  try {
+    response = await api(path);
+    body = await readJson(response);
+  } catch {
+    state.memoryLoading = false;
+    state.memoryError = "The memory list did not load.";
+    paint();
+    return;
+  }
+  state.memoryLoading = false;
+  if (response.status === 401) {
+    state.memoryList = null;
+    state.memoryError = "The bearer token was not accepted.";
+    state.whyDoc = null;
+    paint();
+    return;
+  }
+  if (!response.ok || !body || !Array.isArray(body.items) || body.state !== selected) {
+    state.memoryList = null;
+    state.memoryError = "The memory list did not load.";
+    paint();
+    return;
+  }
+  state.memoryList = body;
+  state.memoryPage = body.page;
+  state.memoryError = "";
+  paint();
+}
+
+async function loadWhy(id) {
+  let path;
+  try {
+    path = memoryWhyPath(id);
+  } catch {
+    state.whyId = null;
+    state.whyDoc = null;
+    state.whyError = "That id is not a memory id.";
+    paint();
+    return;
+  }
+  state.whyId = id;
+  state.whyError = "";
+  paint();
+  let response;
+  let body;
+  try {
+    response = await api(path);
+    body = await readJson(response);
+  } catch {
+    if (state.whyId !== id) return;
+    state.whyDoc = null;
+    state.whyError = "Why did not load.";
+    paint();
+    return;
+  }
+  if (state.whyId !== id) return;
+  if (response.status === 404) {
+    state.whyDoc = null;
+    state.whyError = "No such memory.";
+    paint();
+    return;
+  }
+  if (response.status === 401) {
+    state.whyDoc = null;
+    state.whyError = "The bearer token was not accepted.";
+    paint();
+    return;
+  }
+  if (!response.ok || !body || !body.item || body.item.id !== id) {
+    state.whyDoc = null;
+    state.whyError = "Why did not load.";
+    paint();
+    return;
+  }
+  state.whyDoc = body;
+  state.whyError = "";
+  paint();
+}
+
 async function saveToken(raw) {
   const token = raw.trim();
   state.token = token;
@@ -943,7 +1270,9 @@ async function saveToken(raw) {
   } catch {
     state.error = "This tab could not store the token.";
   }
+  if (!token) clearMemoryView();
   await refreshSessions();
+  if (state.view === "memory" && token) await loadMemory(1);
 }
 
 async function createSession(title) {
@@ -1117,6 +1446,36 @@ function boot() {
   });
   $("cancel").addEventListener("click", () => {
     cancelTurn();
+  });
+  $("show-chat").addEventListener("click", () => {
+    state.view = "chat";
+    paint();
+  });
+  $("show-memory").addEventListener("click", () => {
+    state.view = "memory";
+    paint();
+    if (state.token) loadMemory(state.memoryPage);
+  });
+  $("memory-filter").addEventListener("submit", (event) => {
+    event.preventDefault();
+    state.whyId = null;
+    state.whyDoc = null;
+    state.whyError = "";
+    if (!state.token) {
+      state.memoryError = "Save the bearer token first.";
+      paint();
+      return;
+    }
+    loadMemory(1);
+  });
+  $("memory-prev").addEventListener("click", () => {
+    if (state.memoryPage > 1) loadMemory(state.memoryPage - 1);
+  });
+  $("memory-next").addEventListener("click", () => {
+    const body = state.memoryList;
+    const size = body && Number.isInteger(body.page_size) ? body.page_size : 200;
+    const total = body && Number.isInteger(body.total) ? body.total : 0;
+    if (body && state.memoryPage * size < total) loadMemory(state.memoryPage + 1);
   });
   $("thread").addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : event.target.parentElement;

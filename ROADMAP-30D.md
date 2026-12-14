@@ -66,7 +66,7 @@ only, and ticks its box in the same pull request.
 - [x] Day 24 — SSE streaming from AgentLoop.
 - [x] Day 25 — Approvals API (id-bound, TTL=deny, single-use).
 - [x] Day 26 — Chat UI MVP: thread + stream + approval card.
-- [ ] Day 27 — Memory inspector: list, trust bar, why.
+- [x] Day 27 — Memory inspector: list, trust bar, why.
 - [ ] Day 28 — Revoke-by-source preview + reaffirm (rate limit holds).
 - [ ] Day 29 — HF Space: multi-step attack scenario + decay visual.
 - [ ] Day 30 — 5.6.0 CHANGELOG/README, fix stale PLAN.md, `make check` green.
