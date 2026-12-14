@@ -6,6 +6,7 @@ string, and it posts decisions only through the existing approvals route.
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -123,7 +124,10 @@ def test_cli_help_names_the_chat_page():
 
     result = CliRunner().invoke(app, ["web", "--help"])
     assert result.exit_code == 0
-    text = " ".join(result.output.split())
+    # GitHub Actions forces a color terminal. Rich then puts reset codes
+    # between wrapped words, so the path is not one contiguous string.
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    text = " ".join(plain.split())
     assert "GET /" in text
     assert "approval card" in text
     assert "query string" in text
