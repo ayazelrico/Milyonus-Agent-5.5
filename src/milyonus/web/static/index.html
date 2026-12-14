@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Milyonus</title>
+    <link rel="stylesheet" href="/chat.css" />
+  </head>
+  <body>
+    <header class="top">
+      <p class="mark">✦ Milyonus</p>
+      <p class="lede">
+        Local chat for this install. Thread, live stream, and approval cards.
+        Memory is not on this page.
+      </p>
+    </header>
+    <form id="token-form" class="token" autocomplete="off">
+      <label for="token">Bearer token</label>
+      <input id="token" name="token" type="password" autocomplete="off" spellcheck="false" />
+      <button type="submit">Save in this tab</button>
+      <button type="button" id="toggle-token">Show</button>
+      <button type="button" id="clear-token">Clear</button>
+      <p id="token-note" class="muted">
+        Sent only as Authorization on /v1 requests. Not taken from the address bar.
+      </p>
+    </form>
+    <div class="shell">
+      <aside aria-label="Chats">
+        <form id="new-session" autocomplete="off">
+          <label for="title">Title</label>
+          <input id="title" name="title" maxlength="200" placeholder="Optional" />
+          <button type="submit">New chat</button>
+        </form>
+        <ul id="sessions"></ul>
+      </aside>
+      <main>
+        <div class="heading">
+          <h1 id="session-title">No chat selected</h1>
+          <p id="session-id" class="muted"></p>
+        </div>
+        <p id="banner" class="banner" role="status"></p>
+        <div id="thread" role="log" aria-relevant="additions"></div>
+        <p id="live-status" class="visually-hidden" aria-live="polite"></p>
+        <form id="composer">
+          <label class="visually-hidden" for="text">Message</label>
+          <textarea id="text" name="text" rows="3" placeholder="Message"></textarea>
+          <div class="composer-actions">
+            <p id="composer-note" class="muted" role="status"></p>
+            <button type="button" id="cancel" hidden>Cancel turn</button>
+            <button type="submit" id="send">Send</button>
+          </div>
+        </form>
+      </main>
+    </div>
+    <noscript>
+      <p>This page needs JavaScript to load the thread and the stream.</p>
+    </noscript>
+    <script type="module" src="/chat.js"></script>
+  </body>
+</html>

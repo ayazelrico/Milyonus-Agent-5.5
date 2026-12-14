@@ -65,7 +65,7 @@ only, and ticks its box in the same pull request.
 - [x] Day 23 — `milyonus web` FastAPI skeleton + session list (local).
 - [x] Day 24 — SSE streaming from AgentLoop.
 - [x] Day 25 — Approvals API (id-bound, TTL=deny, single-use).
-- [ ] Day 26 — Chat UI MVP: thread + stream + approval card.
+- [x] Day 26 — Chat UI MVP: thread + stream + approval card.
 - [ ] Day 27 — Memory inspector: list, trust bar, why.
 - [ ] Day 28 — Revoke-by-source preview + reaffirm (rate limit holds).
 - [ ] Day 29 — HF Space: multi-step attack scenario + decay visual.

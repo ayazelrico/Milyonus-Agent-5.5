@@ -1,9 +1,10 @@
 """FastAPI app for the local session API and one streamed turn per session.
 
-Routes: ``GET`` and ``POST /v1/sessions``, ``GET /v1/sessions/{id}``,
+Routes: ``GET /`` (the chat page), ``GET /chat.css``, ``GET /chat.js``,
+``GET`` and ``POST /v1/sessions``, ``GET /v1/sessions/{id}``,
 ``POST /v1/sessions/{id}/messages``, ``GET /v1/sessions/{id}/stream``, and
 ``POST /v1/sessions/{id}/cancel``, and ``POST /v1/approvals/{approval_id}``.
-The memory routes are not registered.
+The chat page is not a ``/v1`` route. The memory routes are not registered.
 
 The session store is opened in the lifespan, on the thread that serves
 requests, and closed when that process stops. One worker. The connection is
@@ -44,6 +45,16 @@ from milyonus.web.sse import format_sse
 from milyonus.web.turns import TurnAccepted, TurnBusy, TurnRunner, TurnUnavailable
 
 _JSON = "application/json; charset=utf-8"
+_STATIC_DIR = (Path(__file__).resolve().parent / "static").resolve()
+_CSP = (
+    "default-src 'none'; "
+    "style-src 'self'; "
+    "script-src 'self'; "
+    "connect-src 'self'; "
+    "base-uri 'none'; "
+    "form-action 'none'; "
+    "frame-ancestors 'none'"
+)
 _MAX_TITLE = 200
 _DEFAULT_LIMIT = 50
 _MAX_LIMIT = 50
@@ -81,6 +92,17 @@ _DECISIONS = frozenset({"allow", "deny", "allow_session"})
 
 class _DupHeader(Exception):
     """The same header was sent more than once."""
+
+
+def _ui_file(name: str, media_type: str) -> Response:
+    """Return one chat-page file. ``name`` is not taken from the request."""
+    path = (_STATIC_DIR / name).resolve()
+    if path.parent != _STATIC_DIR or not path.is_file():
+        return _error(500, "internal", _MSG_INTERNAL)
+    response = Response(content=path.read_bytes(), media_type=media_type)
+    response.headers["Content-Security-Policy"] = _CSP
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 def _json_response(status: int, payload: dict[str, Any]) -> Response:
@@ -660,6 +682,24 @@ def create_app(
     @app.post("/v1/approvals/{approval_id}")
     async def decide_approval(request: Request, approval_id: str) -> Response:
         return await _decide_approval(request, approval_id)
+
+    def _chat_asset(request: Request, filename: str, media_type: str) -> Response:
+        bad = _unknown_query(request, frozenset())
+        if bad is not None:
+            return bad
+        return _ui_file(filename, media_type)
+
+    @app.get("/")
+    async def chat_page(request: Request) -> Response:
+        return _chat_asset(request, "index.html", "text/html")
+
+    @app.get("/chat.css")
+    async def chat_css(request: Request) -> Response:
+        return _chat_asset(request, "chat.css", "text/css")
+
+    @app.get("/chat.js")
+    async def chat_script(request: Request) -> Response:
+        return _chat_asset(request, "chat.mjs", "text/javascript")
 
     app.add_middleware(_Gate)
     return app
