@@ -4,8 +4,11 @@ Routes: ``GET /`` (the chat page), ``GET /chat.css``, ``GET /chat.js``,
 ``GET`` and ``POST /v1/sessions``, ``GET /v1/sessions/{id}``,
 ``POST /v1/sessions/{id}/messages``, ``GET /v1/sessions/{id}/stream``, and
 ``POST /v1/sessions/{id}/cancel``, ``POST /v1/approvals/{approval_id}``,
-``GET /v1/memory``, and ``GET /v1/memory/{id}/why``. The chat page is not a
-``/v1`` route. Revoke and reaffirm are not registered.
+``GET /v1/memory``, ``GET /v1/memory/{id}/why``,
+``POST /v1/memory/revoke/preview``, ``POST /v1/memory/revoke``, and
+``POST /v1/memory/{id}/reaffirm``. The chat page is not a ``/v1`` route and
+does not call revoke or reaffirm. Web reaffirm is the weak signal. A T0 row
+is refused. A reaffirm inside the configured interval does not write.
 
 The session store and the memory store are opened in the lifespan, on the
 thread that serves requests, and closed when that process stops. One worker.
@@ -47,7 +50,14 @@ from milyonus.mcp.http_server import (
 from milyonus.memory.model import MemoryState
 from milyonus.memory.store import MemoryStore
 from milyonus.web.memory import STATES as _MEMORY_STATES
-from milyonus.web.memory import list_memory, why_memory
+from milyonus.web.memory import (
+    MemoryRefusal,
+    list_memory,
+    preview_source,
+    reaffirm_memory,
+    revoke_source,
+    why_memory,
+)
 from milyonus.web.runtime import WebBindError, check_token
 from milyonus.web.sse import format_sse
 from milyonus.web.turns import TurnAccepted, TurnBusy, TurnRunner, TurnUnavailable
@@ -98,6 +108,9 @@ _STREAM = re.compile(r"^/v1/sessions/([^/]+)/stream$")
 _CANCEL = re.compile(r"^/v1/sessions/([^/]+)/cancel$")
 _APPROVAL = re.compile(r"^/v1/approvals/([^/]+)$")
 _MEMORY_WHY = re.compile(r"^/v1/memory/([^/]+)/why$")
+_REAFFIRM = re.compile(r"^/v1/memory/([^/]+)/reaffirm$")
+_REVOKE = "/v1/memory/revoke"
+_REVOKE_PREVIEW = "/v1/memory/revoke/preview"
 _DECISIONS = frozenset({"allow", "deny", "allow_session"})
 
 
@@ -158,6 +171,8 @@ def _route_methods(path: str) -> str | None:
     """Methods a route actually implements, without ``OPTIONS``."""
     if path == "/v1/sessions":
         return "GET, POST"
+    if path in {_REVOKE, _REVOKE_PREVIEW} or _REAFFIRM.match(path):
+        return "POST"
     if _MESSAGES.match(path) or _CANCEL.match(path) or _APPROVAL.match(path):
         return "POST"
     if _STREAM.match(path) or _SESSION_ITEM.match(path):
@@ -541,6 +556,71 @@ async def _why(request: Request, memory_id: str) -> Response:
     return _json_response(200, document)
 
 
+def _source_uri(body: dict[str, Any]) -> tuple[str | None, Response | None]:
+    """The exact string ``preview_revoke`` matches, after a non-empty strip."""
+    if any(key != "source_uri" for key in body):
+        return None, _error(400, "unknown_field", _MSG_UNKNOWN_FIELD)
+    value = body.get("source_uri")
+    if not isinstance(value, str) or value.strip() == "":
+        return None, _error(400, "invalid_field", _MSG_INVALID_FIELD)
+    return value.strip(), None
+
+
+async def _revoke(request: Request, *, preview: bool) -> Response:
+    bad = _unknown_query(request, frozenset())
+    if bad is not None:
+        return bad
+    body, body_error = await _read_object(request)
+    if body_error is not None:
+        return body_error
+    assert body is not None
+    source, source_error = _source_uri(body)
+    if source_error is not None:
+        return source_error
+    assert source is not None
+    try:
+        store = _memory_store(request)
+    except RuntimeError:
+        return _error(500, "internal", _MSG_INTERNAL)
+    if preview:
+        return _json_response(200, preview_source(store, source))
+    return _json_response(200, revoke_source(store, source))
+
+
+def _refusal(result: MemoryRefusal) -> Response:
+    if result.retry_after_seconds is None:
+        return _error(result.status, result.code, result.message)
+    return _json_response(
+        result.status,
+        {
+            "error": result.code,
+            "message": result.message,
+            "retry_after_seconds": result.retry_after_seconds,
+        },
+    )
+
+
+async def _reaffirm(request: Request, memory_id: str) -> Response:
+    bad = _unknown_query(request, frozenset())
+    if bad is not None:
+        return bad
+    body, body_error = await _read_object(request)
+    if body_error is not None:
+        return body_error
+    assert body is not None
+    if body:
+        return _error(400, "unknown_field", _MSG_UNKNOWN_FIELD)
+    try:
+        store = _memory_store(request)
+        config = _memory_config(request)
+    except RuntimeError:
+        return _error(500, "internal", _MSG_INTERNAL)
+    result = reaffirm_memory(store, config, memory_id)
+    if isinstance(result, MemoryRefusal):
+        return _refusal(result)
+    return _json_response(200, result)
+
+
 def _authorize(request: Request) -> tuple[Response | None, str | None]:
     """Return ``(response, cors_origin)``.
 
@@ -780,6 +860,18 @@ def create_app(
     @app.get("/v1/memory/{memory_id}/why")
     async def why_memory_route(request: Request, memory_id: str) -> Response:
         return await _why(request, memory_id)
+
+    @app.post("/v1/memory/revoke/preview")
+    async def revoke_preview_route(request: Request) -> Response:
+        return await _revoke(request, preview=True)
+
+    @app.post("/v1/memory/revoke")
+    async def revoke_route(request: Request) -> Response:
+        return await _revoke(request, preview=False)
+
+    @app.post("/v1/memory/{memory_id}/reaffirm")
+    async def reaffirm_route(request: Request, memory_id: str) -> Response:
+        return await _reaffirm(request, memory_id)
 
     def _chat_asset(request: Request, filename: str, media_type: str) -> Response:
         bad = _unknown_query(request, frozenset())

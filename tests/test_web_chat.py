@@ -133,7 +133,11 @@ def test_cli_help_names_the_chat_page():
     assert "query string" in text
     assert "GET /v1/memory" in text
     assert "GET /v1/memory/{id}/why" in text
-    assert "Revoke and reaffirm are not served." in text
+    assert "POST /v1/memory/revoke/preview" in text
+    assert "POST /v1/memory/revoke" in text
+    assert "POST /v1/memory/{id}/reaffirm" in text
+    assert "does not call revoke or reaffirm" in text
+    assert "Revoke and reaffirm are not served." not in text
 
 
 def test_chat_state_records_timeout_denial_and_keeps_irreversible_pending():

@@ -1,9 +1,9 @@
 """docs/web-api.md stays the local contract.
 
-Day 27 serves the chat page, the listener, the session routes, the turn
-stream, ``POST /v1/approvals/{approval_id}``, ``GET /v1/memory``, and
-``GET /v1/memory/{id}/why``. The file must keep the later routes, SSE names,
-and approval rules, and it must not describe revoke or reaffirm as shipped.
+Day 28 serves the chat page, the listener, the session routes, the turn
+stream, ``POST /v1/approvals/{approval_id}``, memory list and why, revoke
+preview, revoke, and weak reaffirm. The file must keep the SSE names and
+approval rules, and it must not describe those Day 28 routes as unserved.
 """
 
 from __future__ import annotations
@@ -17,13 +17,17 @@ def _contract() -> str:
     return (_ROOT / "docs" / "web-api.md").read_text(encoding="utf-8")
 
 
-def test_web_api_doc_marks_memory_list_served_and_revoke_unimplemented():
+def test_web_api_doc_marks_day_28_routes_served():
     text = _contract()
     assert text.startswith("# Local web API contract\n")
     assert "**Status: contract**" in text
     assert "`milyonus web` is the loopback listener." in text
     assert "Day 27 serves `GET /v1/memory` and `GET /v1/memory/{id}/why`." in text
-    assert "Day 28 is not implemented: there is no revoke or reaffirm route." in text
+    assert "Day 28 serves `POST /v1/memory/revoke/preview`" in text
+    assert "`POST /v1/memory/revoke`" in text
+    assert "`POST /v1/memory/{id}/reaffirm`" in text
+    assert "Day 28 is not implemented" not in text
+    assert "there is no revoke or reaffirm route" not in text
     assert "Days 27–28 are not implemented" not in text
     assert "no memory route" not in text
     assert "`GET /`" in text
@@ -32,7 +36,8 @@ def test_web_api_doc_marks_memory_list_served_and_revoke_unimplemented():
     assert "`POST /v1/sessions/{id}/stream`" in text or "`GET /v1/sessions/{id}/stream`" in text
     assert "`AgentLoop` does not emit server-sent events." not in text
     assert "There is no `milyonus web` command" not in text
-    assert "Revoke and reaffirm are not served." in text
+    assert "Revoke and reaffirm are not served." not in text
+    assert "not call revoke or reaffirm." in text
 
 
 def test_web_api_contract_covers_days_23_through_28():
@@ -106,12 +111,20 @@ def test_readme_describes_the_session_and_stream_api():
     assert "Allow for this session" in section
     assert "GET /v1/memory" in section or "`GET` | `/v1/memory`" in section
     assert "/v1/memory/{id}/why" in section
-    assert "Revoke and reaffirm are not served." in section
-    assert "POST /v1/memory/revoke" not in section
-    assert "reaffirm" not in section.split("Revoke and reaffirm are not served.", 1)[0]
+    assert "POST /v1/memory/revoke/preview" in section
+    assert "POST /v1/memory/revoke" in section
+    assert "POST /v1/memory/{id}/reaffirm" in section
+    assert "does not write" in section
+    assert "429" in section
+    assert "t0_cli_only" in section
+    assert (
+        "The page does not revoke or reaffirm." in section
+        or "does not revoke or reaffirm." in section
+    )
+    assert "Revoke and reaffirm are not served." not in section
 
 
-def test_day_27_box_is_ticked_and_later_days_are_not():
+def test_day_28_box_is_ticked_and_later_days_are_not():
     roadmap = (_ROOT / "ROADMAP-30D.md").read_text(encoding="utf-8")
     assert "- [x] Day 22 — Freeze `docs/web-api.md` contract (PLAN-WEB W0)." in roadmap
     assert "- [x] Day 23 — `milyonus web` FastAPI skeleton + session list (local)." in roadmap
@@ -119,4 +132,8 @@ def test_day_27_box_is_ticked_and_later_days_are_not():
     assert "- [x] Day 25 — Approvals API (id-bound, TTL=deny, single-use)." in roadmap
     assert "- [x] Day 26 — Chat UI MVP: thread + stream + approval card." in roadmap
     assert "- [x] Day 27 — Memory inspector: list, trust bar, why." in roadmap
-    assert "- [ ] Day 28 — Revoke-by-source preview + reaffirm (rate limit holds)." in roadmap
+    assert "- [x] Day 28 — Revoke-by-source preview + reaffirm (rate limit holds)." in roadmap
+    assert "- [ ] Day 29 — HF Space: multi-step attack scenario + decay visual." in roadmap
+    assert (
+        "- [ ] Day 30 — 5.6.0 CHANGELOG/README, fix stale PLAN.md, `make check` green." in roadmap
+    )

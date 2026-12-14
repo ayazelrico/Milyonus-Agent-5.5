@@ -7,9 +7,12 @@
 `GET /v1/sessions/{id}`, one turn per web session
 (`POST /v1/sessions/{id}/messages`, `GET /v1/sessions/{id}/stream`, and
 `POST /v1/sessions/{id}/cancel`), `POST /v1/approvals/{approval_id}`,
-`GET /v1/memory`, and `GET /v1/memory/{id}/why`.
+`GET /v1/memory`, `GET /v1/memory/{id}/why`,
+`POST /v1/memory/revoke/preview`, `POST /v1/memory/revoke`, and
+`POST /v1/memory/{id}/reaffirm`.
 Day 26 is that chat page. Day 27 serves `GET /v1/memory` and `GET /v1/memory/{id}/why`.
-Day 28 is not implemented: there is no revoke or reaffirm route. This document is
+Day 28 serves `POST /v1/memory/revoke/preview`, `POST /v1/memory/revoke`, and
+`POST /v1/memory/{id}/reaffirm`. This document is
 the freeze for the local server. It is not a manual for the routes that are
 not implemented.
 
@@ -87,7 +90,7 @@ milyonus web [--host 127.0.0.1] [--port 8766] [--token <secret>]
 ```
 
 This command serves the chat page, the session routes, the turn stream, the approvals
-route, and the memory list and why routes below. Revoke and reaffirm are not served.
+route, the memory list and why routes, and the revoke and reaffirm routes below.
 
 ## Common rules
 
