@@ -633,6 +633,16 @@ server-sent events. A tool that needs confirmation waits for
 If that post does not arrive within 300 seconds, the turn denies the call.
 Memory routes are not served.
 
+Open the listen URL in a browser on this machine (`http://127.0.0.1:8766/`).
+That page lists web sessions, shows the stored thread, and follows the live
+stream. An approval card shows the tool name, the redacted arguments, the
+risk, the reason, the findings, and whether the call is irreversible. Allow,
+Deny, and Allow for this session send that approval id only. A refusal of
+`allow_session` leaves the card pending. When the stream records `deny` with
+`by` `timeout` or `restart`, the card shows a denial. The token is typed into
+the page and sent as `Authorization`. A token in the query string is rejected
+and is not copied into the page. The page does not list memory.
+
 ```bash
 uv sync --extra web
 milyonus web --token "$MILYONUS_WEB_TOKEN"
@@ -794,7 +804,7 @@ milyonus selfmod  log | rollback
 milyonus cron     add | list | remove   # scheduled tasks (NL/cron/interval)
 milyonus proactive start | suggest    # run the scheduler; suggest automations
 milyonus digest   run | start         # consolidation counts to one Telegram or Slack chat
-milyonus web                     # loopback sessions and turn stream on 127.0.0.1:8766 (extra: web)
+milyonus web                     # loopback chat page and session API on 127.0.0.1:8766 (extra: web)
 milyonus research "<question>"          # deep web research → a cited report
 milyonus eval     run [--trials N] [--k K] | tasks   # TaskBench checks, cost, pass^k
 milyonus eval     heams [--list] [--k K] [--file PATH]  # LoCoMo subset, evidence hit@k and MRR@k

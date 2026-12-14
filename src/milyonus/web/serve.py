@@ -1,4 +1,4 @@
-"""Listen on loopback and serve the local session API.
+"""Listen on loopback and serve the local chat page and session API.
 
 Token, host, and port are checked before the socket is created. The bound
 address is checked from ``getsockname`` before ``listen``. The session store

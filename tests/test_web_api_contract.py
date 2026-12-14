@@ -1,9 +1,9 @@
 """docs/web-api.md stays the local contract.
 
-Day 25 serves the listener, the session routes, the turn stream, and
-``POST /v1/approvals/{approval_id}``. The file must keep the later routes,
-SSE names, and approval rules, and it must not describe the memory routes
-as shipped.
+Day 26 serves the chat page plus the listener, the session routes, the turn
+stream, and ``POST /v1/approvals/{approval_id}``. The file must keep the later
+routes, SSE names, and approval rules, and it must not describe the memory
+routes as shipped.
 """
 
 from __future__ import annotations
@@ -22,7 +22,9 @@ def test_web_api_doc_marks_approvals_served_and_memory_unimplemented():
     assert text.startswith("# Local web API contract\n")
     assert "**Status: contract**" in text
     assert "`milyonus web` is the loopback listener." in text
-    assert "Days 26–28 are not implemented" in text
+    assert "Days 27–28 are not implemented" in text
+    assert "Days 26–28 are not implemented" not in text
+    assert "`GET /`" in text
     assert "no memory route" in text
     assert "`POST /v1/approvals/{approval_id}`" in text
     assert "does not accept a decision" not in text
@@ -98,13 +100,17 @@ def test_readme_describes_the_session_and_stream_api():
     assert "/v1/approvals/{approval_id}" in section
     assert "allow_session" in section
     assert "300" in section
+    assert "http://127.0.0.1:8766/" in section
+    assert "Allow for this session" in section
     assert "/v1/memory" not in section
 
 
-def test_day_25_box_is_ticked_and_day_26_is_not():
+def test_day_26_box_is_ticked_and_later_days_are_not():
     roadmap = (_ROOT / "ROADMAP-30D.md").read_text(encoding="utf-8")
     assert "- [x] Day 22 — Freeze `docs/web-api.md` contract (PLAN-WEB W0)." in roadmap
     assert "- [x] Day 23 — `milyonus web` FastAPI skeleton + session list (local)." in roadmap
     assert "- [x] Day 24 — SSE streaming from AgentLoop." in roadmap
     assert "- [x] Day 25 — Approvals API (id-bound, TTL=deny, single-use)." in roadmap
-    assert "- [ ] Day 26 — Chat UI MVP: thread + stream + approval card." in roadmap
+    assert "- [x] Day 26 — Chat UI MVP: thread + stream + approval card." in roadmap
+    assert "- [ ] Day 27 — Memory inspector: list, trust bar, why." in roadmap
+    assert "- [ ] Day 28 — Revoke-by-source preview + reaffirm (rate limit holds)." in roadmap

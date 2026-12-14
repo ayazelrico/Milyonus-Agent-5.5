@@ -124,15 +124,18 @@ def web(
         ),
     ),
 ) -> None:
-    """Serve the local session API on loopback.
+    """Serve the local chat page and session API on loopback.
 
     Listens on 127.0.0.1 port 8766 unless --host or --port is set. The host
     must be loopback. The bound address is checked again before the process
-    accepts connections. Routes: GET and POST /v1/sessions, GET
-    /v1/sessions/{id}, POST /v1/sessions/{id}/messages, GET
-    /v1/sessions/{id}/stream, POST /v1/sessions/{id}/cancel, and POST
-    /v1/approvals/{approval_id}. New sessions are channel web for user_ref
-    local. One turn runs at a time and streams server-sent events. A tool
+    accepts connections. Open the listen URL for the chat page (GET /): the
+    thread, the live stream, and an approval card. That page is not a /v1
+    route, and it does not read the token from the query string. API routes:
+    GET and POST /v1/sessions, GET /v1/sessions/{id}, POST
+    /v1/sessions/{id}/messages, GET /v1/sessions/{id}/stream, POST
+    /v1/sessions/{id}/cancel, and POST /v1/approvals/{approval_id}. New
+    sessions are channel web for user_ref local. One turn runs at a time and
+    streams server-sent events. A tool
     that needs confirmation waits for that approval post: allow and
     allow_session run the call, deny does not. allow_session on an
     irreversible call stays pending. A second post does not change the

@@ -2,11 +2,12 @@
 
 **Status: contract** (specification).
 
-`milyonus web` is the loopback listener. It serves `GET`/`POST /v1/sessions`,
+`milyonus web` is the loopback listener. It serves the chat page at `GET /`,
+`GET`/`POST /v1/sessions`,
 `GET /v1/sessions/{id}`, one turn per web session
 (`POST /v1/sessions/{id}/messages`, `GET /v1/sessions/{id}/stream`, and
 `POST /v1/sessions/{id}/cancel`), and `POST /v1/approvals/{approval_id}`.
-Days 26–28 are not implemented: there is no memory route. This document is
+Day 26 is that chat page. Days 27–28 are not implemented: there is no memory route. This document is
 the freeze for the local server. It is not a manual for the routes that are
 not implemented.
 
@@ -28,12 +29,17 @@ and this file disagree, this file wins for the local server.
 | 23 | Loopback listener, bearer, session list | `GET`/`POST /v1/sessions`, `GET /v1/sessions/{id}` |
 | 24 | One turn per session, SSE from `AgentLoop` | `POST .../messages`, `GET .../stream`, `POST .../cancel` |
 | 25 | Approvals | `POST /v1/approvals/{approval_id}` |
-| 26 | Chat UI reads the thread, the stream, and the approval card | none |
+| 26 | Chat UI reads the thread, the stream, and the approval card | `GET /` (no new `/v1` route) |
 | 27 | Memory list and why | `GET /v1/memory`, `GET /v1/memory/{id}/why` |
 | 28 | Revoke preview, revoke, reaffirm | `POST /v1/memory/revoke/preview`, `POST /v1/memory/revoke`, `POST /v1/memory/{id}/reaffirm` |
 
-Day 26 adds no route. It renders `GET /v1/sessions/{id}` (the thread),
-`GET /v1/sessions/{id}/stream`, and `approval.required`.
+Day 26 adds no `/v1` route. `GET /` is the chat page. `GET /chat.css` and
+`GET /chat.js` are that page's stylesheet and script. A query string on those
+three paths is `400` `unknown_field`, and the token is not copied into the
+body. They do not require the bearer token. The page reads
+`GET /v1/sessions/{id}` (the thread), `GET /v1/sessions/{id}/stream`, and
+`approval.required`, and posts `allow`, `deny`, or `allow_session` to
+`POST /v1/approvals/{approval_id}`.
 
 ## Local-only binding
 
@@ -73,7 +79,7 @@ Command:
 milyonus web [--host 127.0.0.1] [--port 8766] [--token <secret>]
 ```
 
-This command serves the session routes, the turn stream, and the approvals
+This command serves the chat page, the session routes, the turn stream, and the approvals
 route below. The memory routes in this file are not served.
 
 ## Common rules
@@ -416,7 +422,13 @@ execution copy stays in process memory and in the approval row's `args_json`.
 HTTP and SSE do not return `args_json`. `expires_at` is `created_at + 300`.
 
 The Day 26 approval card is this event: name, redacted args, `risk`,
-`reason`, `findings`, the irreversible flag, and the three decisions.
+`reason`, `findings`, the irreversible flag, and the three decisions. The
+page posts one decision and does not send the tool, the arguments, the call,
+the session, or the turn. `409` `irreversible` leaves the card pending.
+`409` `already_decided` does not replace a decision the card already shows.
+`approval.resolved` is the recorded outcome. `deny` with `by` `timeout` or
+`restart` is a denial. A passed `expires_at` stays pending on the card until
+that event arrives.
 
 ### `approval.resolved`
 

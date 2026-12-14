@@ -57,7 +57,12 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/milyonus"]
-artifacts = ["src/milyonus/_bundled_skills/**/*.md"]
+artifacts = [
+  "src/milyonus/_bundled_skills/**/*.md",
+  "src/milyonus/web/static/index.html",
+  "src/milyonus/web/static/chat.css",
+  "src/milyonus/web/static/chat.mjs",
+]
 
 [tool.ruff]
 line-length = 100
