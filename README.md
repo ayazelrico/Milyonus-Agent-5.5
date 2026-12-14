@@ -632,7 +632,13 @@ server-sent events. A tool that needs confirmation waits for
 `POST /v1/approvals/{approval_id}` (`allow`, `deny`, or `allow_session`).
 If that post does not arrive within 300 seconds, the turn denies the call.
 `GET /v1/memory` lists one memory state. `GET /v1/memory/{id}/why` returns
-that row and its ledger rows. Revoke and reaffirm are not served.
+that row and its ledger rows. `POST /v1/memory/revoke/preview` lists the
+active and pending rows with that exact `source_uri`, then active and
+pending rows reached through `derived_from`, and does not write.
+`POST /v1/memory/revoke` revokes that same set. `POST /v1/memory/{id}/reaffirm`
+is a weak reaffirm of one active row. A T0 row is refused. A reaffirm inside
+the configured interval is rate-limited and does not write. A signed reaffirm
+stays on `milyonus memory reaffirm --sign`.
 
 Open the listen URL in a browser on this machine (`http://127.0.0.1:8766/`).
 That page lists web sessions, shows the stored thread, and follows the live
@@ -675,6 +681,9 @@ starts. A request cannot switch it.
 | `POST` | `/v1/approvals/{approval_id}` | Body `{"decision": "allow"}`, `deny`, or `allow_session`. The id is the one from `approval.required`. `allow` runs that call. `deny` does not. `allow_session` runs it and grants that tool name for this session until the process exits. An irreversible call stays pending (`409`) so the client can still `allow` once or `deny`. A second post is `409` and does not change the stored decision. An unknown id is `404`. After 300 seconds, or when the process starts again, a pending approval is denied and a later post does not allow the tool. |
 | `GET` | `/v1/memory` | Query `state` is required: `pending`, `active`, `rejected`, `revoked`, `expired`, `superseded`, `t0_staged`, or `erased`. `pending` is quarantine. `page` is optional, default 1, minimum 1. Pages are 200 rows, newest `created_at` first, from `by_state` with no display cap. A later page is `200` with `items` empty. Each item includes `trust` (`current_trust` at request time, in `[0, 1]`) and the stored provenance fields. The call does not promote, demote, or erase. An erased row has `content` `""`. |
 | `GET` | `/v1/memory/{id}/why` | That row, `ledger_intact` for the whole chain, and that id's ledger rows (`seq`, `action`, hashes, `detail`, `created_at`). Unknown id is `404`. Any state, including `erased`. Ledger `detail` is the stored JSON object and does not include the memory text. |
+| `POST` | `/v1/memory/revoke/preview` | Body `{"source_uri": "..."}`. Required, a string, non-empty after strip. The stripped value is matched exactly. Response `200` `{"items": [...]}` (`id`, `content`, `state`, `trust_tier`, `source_kind`, `source_uri`, `derived_from`, `via`, `depth`). Does not write memory, the ledger, vectors, or negative memory. An empty `items` array is a preview of nothing. |
+| `POST` | `/v1/memory/revoke` | Same body. Response `200` `{"revoked": [ids]}` from `revoke_by_source`, in that order. This writes. The client cannot send ids. A row can change between preview and revoke; revoke reads again. |
+| `POST` | `/v1/memory/{id}/reaffirm` | Body `{}`. Always `signal="weak"`. `signal` or a signature field is `400` and does not write. Unknown id is `404`. `trust_tier` `T0` or state `t0_staged` is `403` `t0_cli_only`. Any other state that is not `active` is `409` `not_active`. When `reaffirm_count > 0` and the previous reaffirm is inside `reaffirm_min_interval_hours` × 3600 seconds, the response is `429` `rate_limited` (`reaffirmed too recently`, `retry_after_seconds`) and nothing is written. The first web reaffirm is not a 429. Response `200` is `id`, `trust_ceiling`, `trust`, and `reaffirm_count`. |
 
 `Host` must be a loopback name on the listening port. `Origin`, when the
 client sends one, must be an `http` loopback origin. A missing `Origin` is

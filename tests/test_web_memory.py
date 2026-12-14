@@ -2,7 +2,7 @@
 
 A removed bearer check, a removed state filter, or a serializer that adds
 signature, fingerprint, derived_from, or an erased body fails these tests.
-Revoke and reaffirm stay unregistered.
+Revoke and reaffirm are covered in ``test_web_revoke``.
 """
 
 from __future__ import annotations
@@ -396,22 +396,15 @@ def test_home_does_not_change_for_memory(tmp_path, monkeypatch):
     assert not any("hidden-in-home-b" in path.name for path in home_a.rglob("*"))
 
 
-def test_revoke_and_reaffirm_are_not_served(tmp_path, monkeypatch):
+def test_posting_why_does_not_write(tmp_path, monkeypatch):
     _home(monkeypatch, tmp_path)
     db = tmp_path / "state.db"
-    secret = "still-pending-after-revoke-post"
+    secret = "still-pending-after-why-post"
     mid = _plant(db, secret)
     before = _ledger_len(db)
     with _listening(db) as (_server, _host, port), _client(port) as client:
-        revoke = client.post("/v1/memory/revoke", json={"source_uri": "https://example.test"})
-        preview = client.post("/v1/memory/revoke/preview", json={"source_uri": "x"})
-        reaffirm = client.post(f"/v1/memory/{mid}/reaffirm", json={})
         posted_why = client.post(f"/v1/memory/{mid}/why", json={})
         listed = client.get("/v1/memory", params={"state": "pending"})
-    for response in (revoke, preview, reaffirm):
-        assert response.status_code == 404, response.text
-        assert secret not in response.text
-        assert "revoked" not in response.text
     assert posted_why.status_code == 405
     assert secret not in posted_why.text
     assert listed.status_code == 200

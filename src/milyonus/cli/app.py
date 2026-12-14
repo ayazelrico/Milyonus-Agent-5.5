@@ -142,8 +142,13 @@ def web(
     irreversible call stays pending. A second post does not change the
     decision. After 300 seconds, or when this process starts, a pending
     approval is denied. GET /v1/memory lists one state. GET
-    /v1/memory/{id}/why returns that row and its ledger. Revoke and
-    reaffirm are not served. The bearer token is --token or
+    /v1/memory/{id}/why returns that row and its ledger. POST
+    /v1/memory/revoke/preview lists the rows a source revoke would hit
+    and does not write. POST /v1/memory/revoke revokes that source and
+    rows derived from it. POST /v1/memory/{id}/reaffirm is a weak
+    reaffirm. A T0 row is refused. A reaffirm inside the configured
+    interval is rate-limited and does not write. The chat page does not
+    call revoke or reaffirm. The bearer token is --token or
     MILYONUS_WEB_TOKEN (the flag wins). It is not printed. The home is
     MILYONUS_HOME or ~/.milyonus, read when the process starts. This
     command loads that home's .env first; a variable already set in the

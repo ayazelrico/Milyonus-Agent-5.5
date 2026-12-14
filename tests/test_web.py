@@ -470,12 +470,11 @@ def test_later_day_routes_are_not_served(tmp_path):
     sid = store.create_session("web", user_ref="local", title="only")
     store.close()
     paths = [
-        ("POST", "/v1/memory/revoke"),
-        ("POST", "/v1/memory/revoke/preview"),
-        ("POST", "/v1/memory/mem_0123456789ab/reaffirm"),
         ("POST", "/v1/auth/magic-link"),
         ("GET", "/openapi.json"),
         ("GET", "/docs"),
+        ("POST", "/v1/export"),
+        ("DELETE", "/v1/account"),
     ]
     with _listening(db) as (_server, _host, port), _client(port) as client:
         for method, path in paths:
@@ -621,7 +620,28 @@ def test_preflight_does_not_require_a_token_and_does_not_open_unknown_routes(tmp
         unknown, _, unknown_body = _exchange(
             port,
             method="OPTIONS",
+            path="/v1/export",
+            token=None,
+            origin="http://127.0.0.1:3000",
+        )
+        revoke, revoke_headers, revoke_body = _exchange(
+            port,
+            method="OPTIONS",
             path="/v1/memory/revoke",
+            token=None,
+            origin="http://127.0.0.1:3000",
+        )
+        preview, preview_headers, preview_body = _exchange(
+            port,
+            method="OPTIONS",
+            path="/v1/memory/revoke/preview",
+            token=None,
+            origin="http://127.0.0.1:3000",
+        )
+        reaffirm, reaffirm_headers, reaffirm_body = _exchange(
+            port,
+            method="OPTIONS",
+            path="/v1/memory/mem_0123456789ab/reaffirm",
             token=None,
             origin="http://127.0.0.1:3000",
         )
@@ -670,6 +690,15 @@ def test_preflight_does_not_require_a_token_and_does_not_open_unknown_routes(tmp
     assert no_origin == 405
     assert unknown == 404
     assert b"memory" not in unknown_body
+    assert revoke == 204
+    assert revoke_body == b""
+    assert revoke_headers["access-control-allow-methods"] == "POST, OPTIONS"
+    assert preview == 204
+    assert preview_body == b""
+    assert preview_headers["access-control-allow-methods"] == "POST, OPTIONS"
+    assert reaffirm == 204
+    assert reaffirm_body == b""
+    assert reaffirm_headers["access-control-allow-methods"] == "POST, OPTIONS"
     assert memory == 204
     assert memory_body == b""
     assert memory_headers["access-control-allow-methods"] == "GET, OPTIONS"
