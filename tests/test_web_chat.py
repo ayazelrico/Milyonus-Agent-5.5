@@ -6,6 +6,7 @@ string, and it posts decisions only through the existing approvals route.
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -49,7 +50,12 @@ def test_chat_page_assets_match_the_tree_and_need_no_bearer(tmp_path):
     assert b"innerHTML" not in script.content
     assert b"EventSource" not in script.content
     assert b"location.search" not in script.content
-    assert b"/v1/memory" not in script.content
+    assert b"/v1/memory?state=" in script.content
+    assert b"/v1/memory/${id}/why" in script.content
+    assert b"/v1/memory/revoke" not in script.content
+    assert b"reaffirm" not in script.content
+    assert b'setAttribute("role", "meter")' in script.content
+    assert b"pending (quarantine)" in page.content
     assert style.status_code == 200
     assert style.headers["content-type"].startswith("text/css")
     css = style.text
@@ -104,8 +110,10 @@ def test_chat_page_does_not_replace_the_api(tmp_path):
         docs = client.get("/docs")
     assert page.status_code == 200
     assert TOKEN not in page.text
+    assert "Memory" in page.text
     assert created.status_code == 201
-    assert memory.status_code == 404
+    assert memory.status_code == 400
+    assert memory.json()["error"] == "invalid_field"
     assert docs.status_code == 404
 
 
@@ -116,10 +124,16 @@ def test_cli_help_names_the_chat_page():
 
     result = CliRunner().invoke(app, ["web", "--help"])
     assert result.exit_code == 0
-    text = result.output
+    # GitHub Actions forces a color terminal. Rich then puts reset codes
+    # between wrapped words, so the path is not one contiguous string.
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    text = " ".join(plain.split())
     assert "GET /" in text
     assert "approval card" in text
     assert "query string" in text
+    assert "GET /v1/memory" in text
+    assert "GET /v1/memory/{id}/why" in text
+    assert "Revoke and reaffirm are not served." in text
 
 
 def test_chat_state_records_timeout_denial_and_keeps_irreversible_pending():

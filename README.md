@@ -631,7 +631,8 @@ shell, and web tools. Its text, tool calls, tool results, and token use are
 server-sent events. A tool that needs confirmation waits for
 `POST /v1/approvals/{approval_id}` (`allow`, `deny`, or `allow_session`).
 If that post does not arrive within 300 seconds, the turn denies the call.
-Memory routes are not served.
+`GET /v1/memory` lists one memory state. `GET /v1/memory/{id}/why` returns
+that row and its ledger rows. Revoke and reaffirm are not served.
 
 Open the listen URL in a browser on this machine (`http://127.0.0.1:8766/`).
 That page lists web sessions, shows the stored thread, and follows the live
@@ -639,9 +640,14 @@ stream. An approval card shows the tool name, the redacted arguments, the
 risk, the reason, the findings, and whether the call is irreversible. Allow,
 Deny, and Allow for this session send that approval id only. A refusal of
 `allow_session` leaves the card pending. When the stream records `deny` with
-`by` `timeout` or `restart`, the card shows a denial. The token is typed into
+`by` `timeout` or `restart`, the card shows a denial. The same page lists
+stored memory for one state at a time. Each row shows its text, its tier, and
+a trust bar from `trust` in `[0, 1]`. Choosing a row loads why: provenance,
+the evidence hash, whether the ledger still verifies, and that id's ledger
+rows. Pending is the quarantine state. An erased row has empty text. The page
+does not revoke or reaffirm. The token is typed into
 the page and sent as `Authorization`. A token in the query string is rejected
-and is not copied into the page. The page does not list memory.
+and is not copied into the page.
 
 ```bash
 uv sync --extra web
@@ -667,6 +673,8 @@ starts. A request cannot switch it.
 | `GET` | `/v1/sessions/{id}/stream` | `text/event-stream`. Replays events with `seq` greater than `from` (or `Last-Event-ID`, which wins). Follows live output while a turn is running, then closes. Closing this response does not cancel the turn. |
 | `POST` | `/v1/sessions/{id}/cancel` | Body `{"turn_id": "t_..."}`. Cancels the running turn. The stream ends with `turn.completed` and `stop_reason` `cancelled`. |
 | `POST` | `/v1/approvals/{approval_id}` | Body `{"decision": "allow"}`, `deny`, or `allow_session`. The id is the one from `approval.required`. `allow` runs that call. `deny` does not. `allow_session` runs it and grants that tool name for this session until the process exits. An irreversible call stays pending (`409`) so the client can still `allow` once or `deny`. A second post is `409` and does not change the stored decision. An unknown id is `404`. After 300 seconds, or when the process starts again, a pending approval is denied and a later post does not allow the tool. |
+| `GET` | `/v1/memory` | Query `state` is required: `pending`, `active`, `rejected`, `revoked`, `expired`, `superseded`, `t0_staged`, or `erased`. `pending` is quarantine. `page` is optional, default 1, minimum 1. Pages are 200 rows, newest `created_at` first, from `by_state` with no display cap. A later page is `200` with `items` empty. Each item includes `trust` (`current_trust` at request time, in `[0, 1]`) and the stored provenance fields. The call does not promote, demote, or erase. An erased row has `content` `""`. |
+| `GET` | `/v1/memory/{id}/why` | That row, `ledger_intact` for the whole chain, and that id's ledger rows (`seq`, `action`, hashes, `detail`, `created_at`). Unknown id is `404`. Any state, including `erased`. Ledger `detail` is the stored JSON object and does not include the memory text. |
 
 `Host` must be a loopback name on the listening port. `Origin`, when the
 client sends one, must be an `http` loopback origin. A missing `Origin` is

@@ -129,24 +129,26 @@ def web(
     Listens on 127.0.0.1 port 8766 unless --host or --port is set. The host
     must be loopback. The bound address is checked again before the process
     accepts connections. Open the listen URL for the chat page (GET /): the
-    thread, the live stream, and an approval card. That page is not a /v1
-    route, and it does not read the token from the query string. API routes:
-    GET and POST /v1/sessions, GET /v1/sessions/{id}, POST
-    /v1/sessions/{id}/messages, GET /v1/sessions/{id}/stream, POST
-    /v1/sessions/{id}/cancel, and POST /v1/approvals/{approval_id}. New
-    sessions are channel web for user_ref local. One turn runs at a time and
-    streams server-sent events. A tool
+    thread, the live stream, an approval card, and the memory inspector.
+    That page is not a /v1 route, and it does not read the token from the
+    query string. API routes: GET and POST /v1/sessions, GET
+    /v1/sessions/{id}, POST /v1/sessions/{id}/messages, GET
+    /v1/sessions/{id}/stream, POST /v1/sessions/{id}/cancel, POST
+    /v1/approvals/{approval_id}, GET /v1/memory, and GET
+    /v1/memory/{id}/why. New sessions are channel web for user_ref local.
+    One turn runs at a time and streams server-sent events. A tool
     that needs confirmation waits for that approval post: allow and
     allow_session run the call, deny does not. allow_session on an
     irreversible call stays pending. A second post does not change the
     decision. After 300 seconds, or when this process starts, a pending
-    approval is denied. The memory routes are not served. The bearer token
-    is --token or MILYONUS_WEB_TOKEN (the flag wins). It is not printed.
-    The home is MILYONUS_HOME or
-    ~/.milyonus, read when the process starts. This command loads that home's
-    .env first; a variable already set in the environment is left unchanged.
-    The listen URL is written to stderr. Install the optional extra: pip
-    install 'milyonus-agent[web]'.
+    approval is denied. GET /v1/memory lists one state. GET
+    /v1/memory/{id}/why returns that row and its ledger. Revoke and
+    reaffirm are not served. The bearer token is --token or
+    MILYONUS_WEB_TOKEN (the flag wins). It is not printed. The home is
+    MILYONUS_HOME or ~/.milyonus, read when the process starts. This
+    command loads that home's .env first; a variable already set in the
+    environment is left unchanged. The listen URL is written to stderr.
+    Install the optional extra: pip install 'milyonus-agent[web]'.
     """
     import os
     import sys

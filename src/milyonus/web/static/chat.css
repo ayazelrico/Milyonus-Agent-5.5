@@ -37,7 +37,8 @@ body {
 
 button,
 input,
-textarea {
+textarea,
+select {
   font: inherit;
   color: inherit;
 }
@@ -58,9 +59,21 @@ button:disabled {
 
 button:focus-visible,
 input:focus-visible,
-textarea:focus-visible {
+textarea:focus-visible,
+select:focus-visible {
   outline: 2px solid var(--cyan-400);
   outline-offset: 2px;
+}
+
+.views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.views button[aria-pressed="true"] {
+  border-color: var(--cyan-400);
 }
 
 .top,
@@ -92,7 +105,8 @@ textarea:focus-visible {
 
 .token input,
 #title,
-#text {
+#text,
+#memory-state {
   background: var(--navy-900);
   border: 1px solid var(--navy-700);
   border-radius: 0.75rem;
@@ -116,6 +130,107 @@ textarea:focus-visible {
   grid-template-columns: 16rem minmax(0, 1fr);
   gap: 0.75rem;
   padding: 0.75rem 1rem 1rem;
+}
+
+#chat-shell[hidden] {
+  display: none;
+}
+
+#memory-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem 1rem;
+}
+
+#memory-panel[hidden],
+#why-panel[hidden] {
+  display: none;
+}
+
+#memory-filter,
+.memory-pager {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+#memory-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.memory-item {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  border-radius: 0.75rem;
+}
+
+.memory-item[aria-current="true"] {
+  border-color: var(--cyan-400);
+}
+
+.memory-id {
+  color: var(--chrome-500);
+  font-size: 0.8rem;
+}
+
+.memory-content,
+#why-body,
+#why-body p,
+#why-body pre {
+  margin: 0;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tier {
+  color: var(--cyan-400);
+}
+
+.tier.pending {
+  color: var(--quarantine);
+}
+
+.trust {
+  display: block;
+  width: 8rem;
+  height: 0.55rem;
+  border-radius: 999px;
+  background: var(--navy-700);
+  overflow: hidden;
+}
+
+.trust > span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--cyan-400);
+}
+
+#why-panel {
+  border: 1px solid var(--navy-700);
+  border-radius: 1rem;
+  padding: 0.75rem 1rem;
+  background: var(--navy-900);
+}
+
+#why-panel h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
 }
 
 aside,
@@ -340,17 +455,55 @@ main {
 }
 
 @media (max-width: 720px) {
+  html,
   body {
-    overflow: hidden;
+    height: auto;
+    min-height: 100%;
+    overflow: auto;
   }
 
   .shell {
+    flex: none;
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(0, 0.42fr) minmax(0, 1fr);
+    grid-template-rows: auto auto;
+  }
+
+  aside {
+    max-height: 12rem;
   }
 
   #thread {
-    min-height: 0;
+    flex: none;
+    min-height: 6rem;
+    max-height: 40vh;
+  }
+
+  .views {
+    flex-wrap: nowrap;
+  }
+
+  .views button {
+    flex: 1;
+  }
+
+  .memory-pager {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .memory-pager button {
+    width: 100%;
+  }
+
+  html:has(#memory-panel:not([hidden])),
+  body:has(#memory-panel:not([hidden])) {
+    height: auto;
+    overflow: auto;
+  }
+
+  #memory-panel:not([hidden]) {
+    overflow: visible;
+    flex: none;
   }
 
   .approval-actions {

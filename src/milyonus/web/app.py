@@ -3,13 +3,14 @@
 Routes: ``GET /`` (the chat page), ``GET /chat.css``, ``GET /chat.js``,
 ``GET`` and ``POST /v1/sessions``, ``GET /v1/sessions/{id}``,
 ``POST /v1/sessions/{id}/messages``, ``GET /v1/sessions/{id}/stream``, and
-``POST /v1/sessions/{id}/cancel``, and ``POST /v1/approvals/{approval_id}``.
-The chat page is not a ``/v1`` route. The memory routes are not registered.
+``POST /v1/sessions/{id}/cancel``, ``POST /v1/approvals/{approval_id}``,
+``GET /v1/memory``, and ``GET /v1/memory/{id}/why``. The chat page is not a
+``/v1`` route. Revoke and reaffirm are not registered.
 
-The session store is opened in the lifespan, on the thread that serves
-requests, and closed when that process stops. One worker. The connection is
-not handed to a thread pool. The event stream is an ASGI response: the gate
-does not buffer the body.
+The session store and the memory store are opened in the lifespan, on the
+thread that serves requests, and closed when that process stops. One worker.
+Neither connection is handed to a thread pool. The event stream is an ASGI
+response: the gate does not buffer the body.
 
 Host, origin, and bearer checks use the memory MCP HTTP helpers. A failed
 check does not run the route. Error bodies are ``{"error", "message"}`` and
@@ -22,10 +23,11 @@ import asyncio
 import json
 import re
 import sqlite3
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -33,6 +35,8 @@ from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response, StreamingResponse
 
+from milyonus.config.loader import ConfigError, load_config
+from milyonus.config.schema import MemoryConfig
 from milyonus.core.store import SessionRow, SessionStore
 from milyonus.mcp.http_server import (
     bearer_credential,
@@ -40,6 +44,10 @@ from milyonus.mcp.http_server import (
     host_header_allowed,
     tokens_match,
 )
+from milyonus.memory.model import MemoryState
+from milyonus.memory.store import MemoryStore
+from milyonus.web.memory import STATES as _MEMORY_STATES
+from milyonus.web.memory import list_memory, why_memory
 from milyonus.web.runtime import WebBindError, check_token
 from milyonus.web.sse import format_sse
 from milyonus.web.turns import TurnAccepted, TurnBusy, TurnRunner, TurnUnavailable
@@ -79,14 +87,17 @@ _MSG_TURN_ACTIVE = "a turn is already running"
 _MSG_NOT_RUNNING = "turn is not running"
 _MSG_NO_TURN = "no such turn"
 _MSG_NO_APPROVAL = "no such approval"
+_MSG_NO_MEMORY = "no such memory"
 _MSG_ALREADY_DECIDED = "approval already decided"
 _MSG_IRREVERSIBLE = "session grant refused"
 _CURSOR = re.compile(r"^[0-9]+$")
 _CURSOR_MAX = 2**63 - 1
+_PAGE_TEXT = re.compile(r"[0-9]{1,19}")
 _MESSAGES = re.compile(r"^/v1/sessions/([^/]+)/messages$")
 _STREAM = re.compile(r"^/v1/sessions/([^/]+)/stream$")
 _CANCEL = re.compile(r"^/v1/sessions/([^/]+)/cancel$")
 _APPROVAL = re.compile(r"^/v1/approvals/([^/]+)$")
+_MEMORY_WHY = re.compile(r"^/v1/memory/([^/]+)/why$")
 _DECISIONS = frozenset({"allow", "deny", "allow_session"})
 
 
@@ -151,6 +162,8 @@ def _route_methods(path: str) -> str | None:
         return "POST"
     if _STREAM.match(path) or _SESSION_ITEM.match(path):
         return "GET"
+    if path == "/v1/memory" or _MEMORY_WHY.match(path):
+        return "GET"
     return None
 
 
@@ -205,6 +218,15 @@ def _parse_cursor(raw: str) -> int | None:
     return value
 
 
+def _parse_page(raw: str) -> int | None:
+    if _PAGE_TEXT.fullmatch(raw) is None:
+        return None
+    value = int(raw)
+    if value < 1 or value > _CURSOR_MAX:
+        return None
+    return value
+
+
 def _runner(request: Request) -> TurnRunner:
     runner = request.app.state.runner
     if not isinstance(runner, TurnRunner):
@@ -217,6 +239,20 @@ def _store(request: Request) -> SessionStore:
     if not isinstance(store, SessionStore):
         raise RuntimeError("session store is not open")
     return store
+
+
+def _memory_store(request: Request) -> MemoryStore:
+    store = request.app.state.memory
+    if not isinstance(store, MemoryStore):
+        raise RuntimeError("memory store is not open")
+    return store
+
+
+def _memory_config(request: Request) -> MemoryConfig:
+    config = request.app.state.memory_config
+    if not isinstance(config, MemoryConfig):
+        raise RuntimeError("memory config is not loaded")
+    return config
 
 
 def _title(body: dict[str, Any]) -> tuple[str | None, Response | None]:
@@ -466,6 +502,45 @@ async def _stream(request: Request, session_id: str) -> Response:
     )
 
 
+async def _list_memory(request: Request) -> Response:
+    bad = _unknown_query(request, frozenset({"state", "page"}))
+    if bad is not None:
+        return bad
+    states = request.query_params.getlist("state")
+    if len(states) != 1 or states[0] not in _MEMORY_STATES:
+        return _error(400, "invalid_field", _MSG_INVALID_FIELD)
+    pages = request.query_params.getlist("page")
+    if not pages:
+        page = 1
+    else:
+        parsed = _parse_page(pages[0])
+        if parsed is None:
+            return _error(400, "invalid_field", _MSG_INVALID_FIELD)
+        page = parsed
+    try:
+        store = _memory_store(request)
+        config = _memory_config(request)
+    except RuntimeError:
+        return _error(500, "internal", _MSG_INTERNAL)
+    state = cast(MemoryState, states[0])
+    return _json_response(200, list_memory(store, config, state=state, page=page, now=time.time()))
+
+
+async def _why(request: Request, memory_id: str) -> Response:
+    bad = _unknown_query(request, frozenset())
+    if bad is not None:
+        return bad
+    try:
+        store = _memory_store(request)
+        config = _memory_config(request)
+    except RuntimeError:
+        return _error(500, "internal", _MSG_INTERNAL)
+    document = why_memory(store, config, memory_id, now=time.time())
+    if document is None:
+        return _error(404, "not_found", _MSG_NO_MEMORY)
+    return _json_response(200, document)
+
+
 def _authorize(request: Request) -> tuple[Response | None, str | None]:
     """Return ``(response, cors_origin)``.
 
@@ -561,15 +636,28 @@ def create_app(
     async def lifespan(app: FastAPI):
         store = SessionStore(app.state.db_path)
         app.state.sessions = store
-        active = app.state.runner_seed or TurnRunner()
-        active.bind(store)
-        app.state.runner = active
+        memory: MemoryStore | None = None
+        active: TurnRunner | None = None
         try:
+            memory = MemoryStore(app.state.db_path)
+            app.state.memory = memory
+            try:
+                app.state.memory_config = load_config().memory
+            except ConfigError:
+                app.state.memory_config = None
+            active = app.state.runner_seed or TurnRunner()
+            active.bind(store)
+            app.state.runner = active
             yield
         finally:
-            await active.aclose()
+            if active is not None:
+                await active.aclose()
+            if memory is not None:
+                memory.close()
             store.close()
             app.state.sessions = None
+            app.state.memory = None
+            app.state.memory_config = None
             app.state.runner = None
 
     app = FastAPI(
@@ -584,6 +672,8 @@ def create_app(
     app.state.listen_port = listen_port
     app.state.db_path = db_path
     app.state.sessions = None
+    app.state.memory = None
+    app.state.memory_config = None
     app.state.runner_seed = runner
     app.state.runner = None
 
@@ -682,6 +772,14 @@ def create_app(
     @app.post("/v1/approvals/{approval_id}")
     async def decide_approval(request: Request, approval_id: str) -> Response:
         return await _decide_approval(request, approval_id)
+
+    @app.get("/v1/memory")
+    async def list_memory_route(request: Request) -> Response:
+        return await _list_memory(request)
+
+    @app.get("/v1/memory/{memory_id}/why")
+    async def why_memory_route(request: Request, memory_id: str) -> Response:
+        return await _why(request, memory_id)
 
     def _chat_asset(request: Request, filename: str, media_type: str) -> Response:
         bad = _unknown_query(request, frozenset())
