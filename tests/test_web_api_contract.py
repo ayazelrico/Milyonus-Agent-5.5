@@ -124,7 +124,7 @@ def test_readme_describes_the_session_and_stream_api():
     assert "Revoke and reaffirm are not served." not in section
 
 
-def test_day_28_box_is_ticked_and_later_days_are_not():
+def test_day_29_box_is_ticked_and_day_30_is_not():
     roadmap = (_ROOT / "ROADMAP-30D.md").read_text(encoding="utf-8")
     assert "- [x] Day 22 — Freeze `docs/web-api.md` contract (PLAN-WEB W0)." in roadmap
     assert "- [x] Day 23 — `milyonus web` FastAPI skeleton + session list (local)." in roadmap
@@ -133,7 +133,7 @@ def test_day_28_box_is_ticked_and_later_days_are_not():
     assert "- [x] Day 26 — Chat UI MVP: thread + stream + approval card." in roadmap
     assert "- [x] Day 27 — Memory inspector: list, trust bar, why." in roadmap
     assert "- [x] Day 28 — Revoke-by-source preview + reaffirm (rate limit holds)." in roadmap
-    assert "- [ ] Day 29 — HF Space: multi-step attack scenario + decay visual." in roadmap
+    assert "- [x] Day 29 — HF Space: multi-step attack scenario + decay visual." in roadmap
     assert (
         "- [ ] Day 30 — 5.6.0 CHANGELOG/README, fix stale PLAN.md, `make check` green." in roadmap
     )
