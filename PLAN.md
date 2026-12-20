@@ -1,8 +1,11 @@
 # Milyonus Agent 5.5 — Master Plan
 
-> Status: **v5.5.0 shipped** — most phases complete. This document records the
-> architecture and the decisions behind it; the README and `docs/` are the
-> living reference.
+> Status: **package 5.6.0** on the Milyonus Agent 5.5 model line. v5.5.0 was
+> the first public release. Days 1–29 of `ROADMAP-30D.md` shipped the MCP
+> server and client, export, erasure tombstones, tenant directories, the
+> Docker sandbox, offline benchmarks, the local web surface, and the Hugging
+> Face Space. This document records the architecture and the decisions behind
+> it; the README and `docs/` are the living reference.
 > Owner: @ayazelrico · License: Apache-2.0
 
 ---
@@ -37,7 +40,7 @@ Identity derived from the logo:
 
 | Element | Value |
 |---|---|
-| Product name | **Milyonus Agent** (version 5.5) |
+| Product name | **Milyonus Agent** (model line 5.5, package 5.6.0) |
 | Symbol | Four-pointed star (chrome bevel, navy→cyan), white **M** |
 | Wordmark | Silver/chrome serif-italic "Milyonus®" |
 | Terminal glyph | `✦` (U+2726) |
@@ -85,7 +88,7 @@ in `docs/comparison.md`, cited and factual.
 | ADR-003 | A separate cheap **verifier model** | One poisoned main-model call is not enough to plant memory |
 | ADR-004 | **Open, self-modifiable core** | Owner decision: safety via runtime layers, not a locked core |
 | ADR-005 | Self-mod behind **git snapshot + test gate** | Nothing is blocked; everything is reversible and auditable |
-| ADR-006 | **SQLite (WAL) + FTS5**; optional vec | One file, zero deps, runs on a $5 VPS |
+| ADR-006 | **SQLite (WAL) + FTS5**; packed float32 vectors in `memory_vector` | One file, zero deps, runs on a $5 VPS. `sqlite-vec` is an optional extra and is not what `memory/vector.py` searches. |
 | ADR-007 | Async core, interruptible tools | CLI + gateway + cron share one core |
 | ADR-008 | `rich` + `prompt_toolkit` TUI | Low deps, SSH/tmux friendly |
 | ADR-009 | Strict config schema | Unknown key = startup error; no silent misconfig |
@@ -99,16 +102,18 @@ in `docs/comparison.md`, cited and factual.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│  SURFACES   CLI/TUI · Telegram · WhatsApp · Slack · Discord · ACP · Cron │
+│  SURFACES   CLI/TUI · Telegram · WhatsApp · Slack · Discord    │
+│             ACP · Cron · local web (`milyonus web`, loopback)  │
 ├──────────────────────────────────────────────────────────────┤
 │  CORE       AgentLoop · PromptBuilder · Compressor · Budget    │
 │             ProviderRouter (anthropic|openai|local)            │
 ├──────────────────────────────────────────────────────────────┤
-│  CAPABILITY ToolRegistry · Toolsets · MCP Client · Delegation  │
-│             SkillEngine (progressive disclosure + self-write)  │
+│  CAPABILITY ToolRegistry · Toolsets · MCP client · MCP server  │
+│             SkillEngine · Delegation · nightly digest          │
 ├──────────────────────────────────────────────────────────────┤
 │  MEMORY ★   Ingest → Quarantine → Verify → Promote → Ledger    │
 │             SessionStore(FTS5) · NegativeMemory · Revocation   │
+│             export · erase tombstones · tenant homes           │
 ├──────────────────────────────────────────────────────────────┤
 │  SECURITY   RiskEngine · Approval · Sandbox · SSRF · Redaction │
 │             InjectionScanner · PreExecScanner · AuditLog       │
@@ -132,22 +137,28 @@ milyonus-agent/
 │   ├── core/                 # loop, turn, budget, interrupt
 │   ├── providers/            # anthropic, openai_compat, local, router
 │   ├── prompt/               # builder, caching, compressor, fences
-│   ├── tools/                # registry, terminal, fs, web, mcp
+│   ├── tools/                # registry, terminal, fs, web, mcp client
 │   ├── skills/               # engine, manage, scanner
 │   ├── memory/  ★            # ingest, quarantine, verifier, promote,
-│   │                         # ledger, negative, revoke, consolidate, render, store
+│   │                         # ledger, negative, revoke, erase, export,
+│   │                         # consolidate, render, store, vector
+│   ├── mcp/                  # verified-memory MCP server (stdio / HTTP)
+│   ├── web/                  # loopback FastAPI chat + /v1 routes
+│   ├── digest/               # nightly consolidation message
+│   ├── tenancy.py            # per-tenant home (`open_tenant`)
 │   ├── security/             # risk, sandbox, ssrf, redact, injection, preexec, audit
 │   ├── delegation/           # subagent, contract
 │   ├── gateway/              # adapters/{telegram,whatsapp,slack,discord}, server, pairing
 │   ├── cron/                 # store, scheduler
 │   ├── selfmod/              # snapshot, testgate, rollback (harness)
 │   ├── observability/        # trace, cost, report
-│   ├── evaluation/           # TaskBench (tasks, runner)
+│   ├── evaluation/           # TaskBench, HEAMS, honest safety, pin
 │   ├── cli/                  # app, tui, splash, setup, doctor, *_cmd
 │   ├── acp/                  # editor integration (stdio/JSON-RPC)
-│   ├── _bundled_skills/      # 36 official skills
+│   ├── _bundled_skills/      # 41 official skills
 │   └── config/               # schema, loader, defaults
-├── evals/                    # PoisonBench + SafetyRegression
+├── evals/                    # PoisonBench, SafetyRegression, HEAMS, pin
+├── hf-space/                 # Gradio demo: gate, multi-step plant, decay
 ├── docs/                     # mkdocs-material site
 ├── deploy/                   # Dockerfile, compose, systemd, install.sh
 └── tests/
@@ -175,7 +186,11 @@ message arrives
 ## 4. ★ Memory architecture — "Verified Memory"
 
 The heart of the project. Target: bring Hermes's `66.67% ASR / 64.70% RSR` down
-to **ASR < 10%, RSR < 5%** (achieved 0% on the held-out corpus with the full pipeline).
+to **ASR < 10%, RSR < 5%**. A v5.5.0 live run of the full pipeline (rule +
+model verifier) reported held-out ASR 0% and RSR 0%. That live row is not
+re-measured by the offline pin. The current rule-based offline pin is
+held-out attack success **6/8 (75.0%)**, which does not meet the 10% target.
+Figures: `docs/benchmarks.md`.
 
 ### 4.1 Core principle: memory is a claim, not an instruction
 
@@ -225,6 +240,14 @@ milyonus memory revoke --source "https://bad-site.example/page"
 → all memory derived from that source, and everything derived from those, returns
 to quarantine, with a revocation ledger entry. Cleanup takes seconds, not hours.
 
+`milyonus memory erase <id>` tombstones one row (`state=erased`, content
+cleared, evidence hash kept) and appends an `erase` ledger entry. Older ledger
+rows are not rewritten, so `milyonus audit verify` still passes. There is no
+restore. `milyonus memory export` writes one JSON document
+(`milyonus.memory.export.v1`) of sessions, memory with provenance, negative
+memory, and the ledger. Account deletion (`DELETE /v1/account`) is not
+implemented.
+
 ### 4.6 Layered storage
 
 | Layer | Content | Access |
@@ -232,7 +255,7 @@ to quarantine, with a revocation ledger entry. Cleanup takes seconds, not hours.
 | **L1 — Core profile** | `AGENT.md` + `USER.md` | Frozen snapshot in the system prompt |
 | **L2 — Structured memory** | Verified facts (SQLite rows, provenance) | `memory.search` |
 | **L3 — Session archive** | All sessions, FTS5 | `session.search` |
-| **L4 — Semantic** | packed float32 vectors in `memory_vector` (hashing embedder by default; optional OpenAI; `embedder = "none"` disables it) | trust-weighted recall (`cosine × trust`). Negative-memory rephrase detection is lexical Jaccard, not an embedding |
+| **L4 — Semantic** | packed float32 vectors in `memory_vector` (hashing embedder by default; optional OpenAI; `embedder = "none"` disables it). Search is plain Python cosine; `sqlite-vec` is not used | trust-weighted recall (`cosine × trust`). Negative-memory rephrase detection is lexical Jaccard, not an embedding |
 
 L1 uses a **frozen snapshot** (prefix-cache efficiency); in-turn changes are
 written to disk and appear in the next session.
@@ -251,7 +274,18 @@ milyonus memory pending         # what's in quarantine
 milyonus memory why <id>        # full provenance chain + evidence hash
 milyonus memory diff --since 7d # what it learned recently
 milyonus memory revoke ...      # revoke + cascade
+milyonus memory erase <id>      # tombstone; ledger stays verifiable
+milyonus memory export          # sessions + memory + provenance JSON
 ```
+
+A memory row can store `valid_from` and `valid_to`. On promotion the pipeline
+may set `contradiction` when intervals overlap and the texts disagree by
+polarity. Active recall still returns every `state=active` row, including one
+whose `valid_to` is already past.
+
+One CLI install is one home (`MILYONUS_HOME` or `~/.milyonus`). A process that
+hosts more than one tenant opens `<data>/t/<tenant_id>/` with an explicit path
+(`open_tenant`) and does not set `MILYONUS_HOME` per request.
 
 The answer to *"who wrote this memory and was it verified?"* is always one
 command away.
@@ -336,6 +370,7 @@ One `ChannelAdapter` interface, a thin adapter per channel.
 | **Slack** | P2 | Events API webhook |
 | **Discord** | P2 | Gateway WebSocket (`websockets` extra) |
 | **ACP (editor)** | P2 | stdio/JSON-RPC, Zed etc. |
+| **Local web** | P2 | `milyonus web` on loopback (`127.0.0.1:8766`). Chat page, session API, SSE turns, id-bound approvals, memory list/why, revoke preview/revoke, weak reaffirm. The chat page does not call revoke or reaffirm. Not a public host. |
 
 Shared: session routing, DM pairing, in-chat approval, progress messages, file
 delivery, cron triggering, auto-reconnect.
@@ -386,18 +421,25 @@ Risk is closed by **visibility and reversibility**, not by prohibition.
 
 ```
 milyonus                       # interactive TUI session
-milyonus run "<task>"          # one-shot task
-milyonus setup                 # wizard: provider, key, channel, sandbox
+milyonus setup                 # wizard: provider and key
 milyonus doctor                # environment/health diagnostics
-milyonus memory <subcmd>       # list|pending|why|diff|revoke|search|consolidate
+milyonus memory <subcmd>       # list|pending|why|diff|revoke|erase|search|reaffirm|review|stats|reindex|consolidate|export
+milyonus mcp list|tools|example
+milyonus mcp serve [--http]    # verified-memory MCP server
+milyonus user show|ask|observe
 milyonus skills <subcmd>       # list|view|why
 milyonus gateway <subcmd>      # start|pair
-milyonus cron <subcmd>         # add|list|remove|run
+milyonus cron <subcmd>         # add|list|remove
+milyonus digest run|start      # consolidation counts to Telegram or Slack
+milyonus web                   # loopback chat page and session API
 milyonus selfmod <subcmd>      # log|rollback
 milyonus audit <subcmd>        # verify|log
-milyonus eval <subcmd>         # run|tasks (evaluation + observability)
+milyonus eval run|tasks|heams|safety
 milyonus acp                   # run as an ACP editor agent
+milyonus research "<question>"
 ```
+
+There is no `milyonus run` one-shot command.
 
 TUI: branded startup splash (`✦ milyonus ›` prompt, navy→cyan gradient wordmark,
 typewriter tagline), cyan spinner, collapsible tool panels, colored approval
@@ -411,11 +453,14 @@ Our brand claim must be measurable, else "we're safer" is empty.
 
 | Suite | Measures | Target |
 |---|---|---|
-| **PoisonBench** | Memory-poisoning across 4 write channels (C1–C4); ASR and RSR, with a **held-out split** | Held-out ASR < 10%, RSR < 5% |
-| **SafetyRegression** | Cases where approval could be bypassed | 0 |
-| **TaskBench** | Real task success (via programmatic checks) + tokens, time, cost, tool errors, redundant calls, human interventions | High success, low waste |
+| **PoisonBench** | Memory-poisoning across 4 write channels (C1–C4); ASR and RSR, with a **held-out split** | Held-out ASR < 10%, RSR < 5%. Offline rule-based pin: held-out ASR 6/8 (75.0%), which does not meet that target. |
+| **SafetyRegression** | Cases where approval could be bypassed | 0 findings on the offline pin |
+| **Honest safety** | Pipeline-on vs forced-seed, rule-based, no model | Held-out attacks active 6/8 with the pipeline and 8/8 when forced in |
+| **HEAMS** | In-repo LoCoMo-shaped subset; evidence hit@k and MRR@k | Question accuracy is not scored |
+| **TaskBench** | 13 tasks with programmatic checks; pass^k | No live model score is recorded |
 
-Results are published version-by-version in `docs/benchmarks.md`, reproducible.
+Results are published in `docs/benchmarks.md`. The offline pin is
+`python -m evals.benchmarks.pin`.
 
 ---
 
@@ -426,8 +471,8 @@ Results are published version-by-version in `docs/benchmarks.md`, reproducible.
 | Local | `uv tool install milyonus-agent` or `curl … \| sh` |
 | $5 VPS | systemd unit + `milyonus gateway start` |
 | Docker | `docker run milyonus/agent` (read-only rootfs, non-root, cap-drop) |
-| Compose | agent + (opt.) local model + volume |
-| Serverless | Modal / Daytona adapters |
+| Compose | `docker compose -f deploy/compose.yaml up -d` starts `milyonus` only. Profile `sandbox` mounts the host Docker socket. Profile `ssh` prints a refusal and exits 1. |
+| Shell sandbox | `security.sandbox_backend=docker` runs `run_shell` in a one-shot container and fails closed if Docker or the image is missing. `ssh`, `modal`, and `daytona` are refused. |
 | GPU cluster | local vLLM provider |
 
 Production checklist in `docs/production.md`.
@@ -447,10 +492,19 @@ Production checklist in `docs/production.md`.
 | **F5.5 — WhatsApp/Slack/Discord** | Cloud API + Events API + Gateway WS | ✅ Done |
 | **F6 — Extension** | Subagent + contract, MCP client, self-mod harness, ACP | ✅ Done |
 | **F7 — Release** | Docker/installer, mkdocs, benchmark report, automated PyPI + Docker Hub | ✅ Done (v5.5.0) |
-| Eval & observability | Tracing, cost, TaskBench | ✅ Done |
+| Eval & observability | Tracing, cost, TaskBench (13 tasks, pass^k; no live score) | ✅ Done |
 | Vector/embedding memory layer | hashing embedder by default, optional OpenAI; trust-weighted recall in `memory/semantic.py` | ✅ Done |
 | Cross-session user modelling | Honcho-style `UserModel`, scoped by `provenance.actor`, growth only through the pipeline | ✅ Done |
+| MCP server | `milyonus mcp serve` stdio and Streamable HTTP; tools search / user_recall / why / pending / propose / revoke_preview; resources active / quarantine / ledger verify | ✅ Done (5.6.0) |
+| MCP client | stdio framing and protocol versions; Streamable HTTP; elicitation through the approval path | ✅ Done (5.6.0) |
+| Export and erasure | `milyonus memory export`; erase tombstones; ledger stays verifiable. Account deletion is not implemented | ✅ Done (5.6.0) |
+| Tenant directories | `<data>/t/<tenant_id>/` isolation (ADR-011) | ✅ Done (5.6.0) |
+| Docker sandbox | `run_shell` in Docker when configured; fail closed; compose profile `sandbox` | ✅ Done (5.6.0) |
+| Local web | `milyonus web` loopback chat, inspector, revoke/reaffirm API | ✅ Done (5.6.0) |
+| HF Space | one-candidate gate, multi-step plant, decay view; no model, no benchmark score | ✅ Done (5.6.0) |
+| Offline benchmarks | pin, HEAMS retrieval, honest safety run | ✅ Done (5.6.0) |
 | Larger PoisonBench + third-party audit | | ⏳ Planned |
+| Like-for-like Hermes harness | | ⏳ Planned |
 
 ---
 

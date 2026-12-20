@@ -1,6 +1,6 @@
 [project]
 name = "milyonus-agent"
-version = "5.5.0"
+version = "5.6.0"
 description = "Milyonus Agent — a self-improving autonomous agent that remembers, verifies, and evolves."
 readme = "README.md"
 requires-python = ">=3.12"

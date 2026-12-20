@@ -37,7 +37,7 @@ pin:         ## offline benchmark pin (no model)
 	uv run python -m evals.benchmarks.pin
 
 docker-build:   ## build the hardened image
-	docker build -f deploy/Dockerfile -t milyonus/agent:5.5.0 -t milyonus/agent:latest .
+	docker build -f deploy/Dockerfile -t milyonus/agent:5.6.0 -t milyonus/agent:latest .
 
 docker-run:     ## run a session in the container (mounts a data volume)
 	docker run --rm -it \

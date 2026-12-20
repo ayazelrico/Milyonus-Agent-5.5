@@ -5,6 +5,19 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
 
 ## [Unreleased]
 
+### Docs
+- 5.6.0 notes collect the Unreleased entries from Days 1–29. README and
+  PLAN.md describe the shipped MCP server and client, export, erasure
+  tombstones, tenant directories, Docker sandbox, offline benchmarks, local
+  web surface, and Hugging Face Space. They do not claim a live TaskBench
+  score, HEAMS question accuracy, account deletion, or an MCP revoke/erase
+  tool.
+
+## [5.6.0] — 2026-12-20
+
+Verified memory as a protocol other hosts can speak, and as something a
+person can see. This is the 5.6.0 cut of the Milyonus Agent 5.5 line.
+
 ### Fixed
 - The MCP stdio client frames one JSON-RPC object per line and reads a
   message larger than the 64 KiB pipe default, up to 10 MiB. A blank line or
@@ -254,14 +267,14 @@ The format follows Keep a Changelog; versions follow the Milyonus model line.
   tenant B, including when both use the same actor string.
 
 ### Docs
-- README, PLAN.md, and `docs/production.md` no longer say shell commands run
-  inside a selectable sandbox, or that every tool call is a hash-chained ledger
-  row. `security.sandbox_backend` is stored and not applied to `run_shell`.
+- README, PLAN.md, and `docs/production.md` record that tool calls are traced
+  for a run and are not hash-chained ledger rows. `security.sandbox_backend`
+  `docker` is applied to `run_shell`; `local` still runs on the host.
   `security.env_passthrough` is unused; an MCP server receives a secret-looking
   variable only when that server's own `env_passthrough` names it. Bundled
   skills are 41. There is no `milyonus skills check` command.
 - 30-day roadmap (`ROADMAP-30D.md`): verified memory as a protocol other hosts
-  can speak, and as something a person can see. Days 1–6 are recorded.
+  can speak, and as something a person can see. Days 1–30 are recorded.
 - ADR-011: per-tenant home directory for memory, sessions, and the derived L1
   snapshot (PLAN-WEB §8.2 option A). The home directory and the leak test
   are implemented.
