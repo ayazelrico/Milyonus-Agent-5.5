@@ -69,4 +69,4 @@ only, and ticks its box in the same pull request.
 - [x] Day 27 — Memory inspector: list, trust bar, why.
 - [x] Day 28 — Revoke-by-source preview + reaffirm (rate limit holds).
 - [x] Day 29 — HF Space: multi-step attack scenario + decay visual.
-- [ ] Day 30 — 5.6.0 CHANGELOG/README, fix stale PLAN.md, `make check` green.
+- [x] Day 30 — 5.6.0 CHANGELOG/README, fix stale PLAN.md, `make check` green.

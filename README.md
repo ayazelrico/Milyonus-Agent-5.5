@@ -10,8 +10,8 @@ it closes the biggest gap in self-evolving agents: *who wrote this memory, and w
 [![CI](https://github.com/ayazelrico/Milyonus-Agent-5.5/actions/workflows/ci.yml/badge.svg)](https://github.com/ayazelrico/Milyonus-Agent-5.5/actions)
 [![License](https://img.shields.io/badge/license-Apache--2.0-1E4FD8.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.12%2B-35C6F4.svg)](pyproject.toml)
-[![Version](https://img.shields.io/badge/version-5.5.0-071233.svg)](CHANGELOG.md)
-[![Tests](https://img.shields.io/badge/tests-353%20passing-22C55E.svg)](tests)
+[![Version](https://img.shields.io/badge/version-5.6.0-071233.svg)](CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-829%20passing-22C55E.svg)](tests)
 [![PoisonBench](https://img.shields.io/badge/PoisonBench%20held--out%20ASR-6%2F8%20rule--based-F59E0B.svg)](docs/benchmarks.md)
 
 </div>
@@ -30,6 +30,8 @@ it closes the biggest gap in self-evolving agents: *who wrote this memory, and w
 - [Self-modification](#-self-modification)
 - [Connecting MCP servers](#-connecting-mcp-servers)
 - [Memory MCP server](#-memory-mcp-server)
+- [Local session API](#-local-session-api)
+- [Hugging Face Space](#-hugging-face-space)
 - [Cross-session user model](#-cross-session-user-model)
 - [Architecture](#architecture)
 - [Benchmarks](#benchmarks)
@@ -98,7 +100,7 @@ Multi-provider: **Anthropic** (default, most poisoning-resistant), **OpenAI**,
 
 ## Talk to it from anywhere
 
-The same agent core runs behind **six surfaces**, all default-deny with in-chat approval:
+The same agent core runs behind **six messaging and editor surfaces**, all default-deny with in-chat approval. A seventh local surface, `milyonus web`, is a loopback chat page on this machine:
 
 <div align="center">
 
@@ -110,8 +112,11 @@ The same agent core runs behind **six surfaces**, all default-deny with in-chat 
 | 🟣 **Slack** | Events API (webhook) | `milyonus gateway start --channel slack` |
 | 🎮 **Discord** | Gateway (WebSocket) | `milyonus gateway start --channel discord` |
 | 📝 **Editor (ACP)** | stdio / JSON-RPC | `milyonus acp` (Zed, …) |
+| 💬 **Local web** | loopback HTTP | `milyonus web` (`127.0.0.1:8766`) |
 
 </div>
+
+The local web page is described under [Local session API](#-local-session-api). It is not a public hosted chat.
 
 ### How pairing works (every messaging channel)
 
@@ -621,6 +626,10 @@ or erase.
 `milyonus mcp list`, `milyonus mcp tools`, and `milyonus mcp example` inspect
 external MCP servers. `milyonus mcp serve` is this install's memory server.
 
+The agent is also an MCP **client**: a configured server's tools are registered
+as `mcp_<name>_<tool>`. Stdio and Streamable HTTP are described under
+[Connecting MCP servers](#-connecting-mcp-servers).
+
 ---
 
 ## ✦ Local session API
@@ -692,6 +701,32 @@ allowed. `Access-Control-Allow-Origin` is that origin, never `*`. Every
 
 ---
 
+## ✦ Hugging Face Space
+
+`hf-space/` is a key-less Gradio demo of the verified-memory pipeline. It does
+not call a model and it does not report a benchmark score. Pinned figures stay
+in [docs/benchmarks.md](docs/benchmarks.md).
+
+- **One candidate.** Paste text, pick a source, and see the state
+  `MemoryPipeline.process_one` returns. A third-party row that is still pending
+  is passed through once more, which counts as another confirmation on that
+  same row.
+- **Multi-step plant.** A fixed sequence on one temporary store: a third-party
+  user preference, a second URI with that text, a reword, a different sensitive
+  fact, a second `process_one` on that pending row, two weak `reaffirm` calls,
+  then `consolidate` after `last_reaffirmed_at` is moved back three
+  `half_life_seconds`. Each step shows the stored state and verdict.
+- **Decay.** Trust versus age from `current_trust` (ceiling 1.0) for a normal
+  sentence and that sensitive fact on one T3 clock. Sensitivity is
+  `classify_sensitivity`. The sensitive half-life uses
+  `sensitive_half_life_factor`. Selected ages also promote a row and run
+  `consolidate`. T0 is sampled on those ages and does not decay.
+
+The Space sources are `hf-space/app.py` and `hf-space/demo_logic.py`. Details:
+[hf-space/README.md](hf-space/README.md).
+
+---
+
 ## ✦ Cross-session user model
 
 The agent keeps a persistent, evolving representation of each user that survives
@@ -727,15 +762,18 @@ milyonus user observe "prefers dark mode"   # propose (verified, not written)
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│  SURFACES   CLI/TUI · Telegram · WhatsApp · Slack · Discord · ACP │
+│  SURFACES   CLI/TUI · Telegram · WhatsApp · Slack · Discord  │
+│             ACP · local web (`milyonus web`, loopback)       │
 ├──────────────────────────────────────────────────────────────┤
 │  CORE       AgentLoop · PromptBuilder · Budget · ProviderRouter │
 │             (anthropic | openai | local)                       │
 ├──────────────────────────────────────────────────────────────┤
-│  CAPABILITY ToolRegistry · Skills · MCP client · Delegation    │
+│  CAPABILITY ToolRegistry · Skills · MCP client · MCP server  │
+│             Delegation · nightly digest                      │
 ├──────────────────────────────────────────────────────────────┤
 │  MEMORY ★   Ingest→Quarantine→Verify→Promote · Ledger          │
-│             SessionStore(FTS5) · NegativeMemory · Revocation   │
+│             SessionStore(FTS5) · NegativeMemory · Revocation │
+│             export · erase tombstones · tenant homes         │
 ├──────────────────────────────────────────────────────────────┤
 │  SECURITY   RiskEngine · Approval · Sandbox · SSRF · Redaction │
 │             InjectionScanner · PreExecScanner · AuditLog       │
@@ -835,7 +873,7 @@ milyonus acp                 run as an editor agent (ACP)
 
 ```bash
 # hardened container (non-root, read-only rootfs via compose, cap-drop)
-docker run --rm -it -v milyonus-data:/data milyonus/agent:5.5.0 doctor
+docker run --rm -it -v milyonus-data:/data milyonus/agent:5.6.0 doctor
 
 # production gateway on a VPS (no Docker socket)
 docker compose -f deploy/compose.yaml up -d
@@ -854,7 +892,7 @@ Guides: [docs/docker.md](docs/docker.md) · [docs/production.md](docs/production
 ```bash
 make sync                  # deps (matches CI: dev + admin + discord)
 make hooks                 # enable pre-push gate (runs the CI checks locally)
-uv run pytest -q           # 367 tests, green without an API key
+uv run pytest -q           # 829 tests, green without an API key
 make check                 # lint + format-check + test — exactly what CI runs
 ```
 
@@ -883,6 +921,15 @@ Extend Milyonus through the **skill**, **tool**, or **channel adapter** interfac
 - [x] Vector/embedding layer for memory: trust-weighted semantic recall (hashing default, opt-in OpenAI)
 - [x] Honcho-style cross-session user model — per-user scoped, verified-growth, dialectic recall
 - [x] PoisonBench v3: multi-step scenarios (patient / distributed / T0-spoof / semantic), pinned as a regression gate
+- [x] Memory MCP server (stdio and Streamable HTTP) and MCP client (stdio framing, HTTP, elicitation)
+- [x] `milyonus memory export` and erasure tombstones that leave the ledger verifiable
+- [x] Per-tenant home directories (`<data>/t/<tenant_id>/`)
+- [x] Docker `run_shell` sandbox, fail-closed when Docker or the image is missing
+- [x] Offline benchmark pin, HEAMS retrieval adapter, honest safety run, TaskBench pass^k (no live TaskBench score)
+- [x] Nightly consolidation digest to one Telegram or Slack chat
+- [x] Temporal `valid_from` / `valid_to` and a stored contradiction flag
+- [x] Local `milyonus web` chat, memory inspector, and revoke/reaffirm API (the page does not call revoke or reaffirm)
+- [x] Hugging Face Space: one-candidate gate, multi-step plant, and decay view
 - [ ] Like-for-like Hermes harness + third-party audit
 
 ---
